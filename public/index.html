@@ -89,6 +89,15 @@
     <input id="chat-input" placeholder="Écrire un message… (T)" maxlength="200" autocomplete="off">
   </div>
 
+  <!-- Fenêtres de la mosquée -->
+  <div id="modal" class="modal hidden">
+    <div class="modal-card">
+      <header><h2 id="modal-title"></h2><button id="modal-close" class="btn small" aria-label="Fermer">✕ <span class="desktop-only">Échap</span></button></header>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+  <div id="quran-mini" class="panel hidden"><span>📖</span><span class="mini-title"></span><button class="btn small mini-play">⏸️</button><button class="btn small mini-stop" aria-label="Arrêter">⏹️</button></div>
+
   <div id="toast"></div>
 
   <script type="importmap">{ "imports": { "three": "/vendor/three/three.module.min.js" } }</script>

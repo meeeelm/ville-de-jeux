@@ -39,7 +39,7 @@ Le site détecte automatiquement l'écran tactile :
 | ✂️ Pierre-Feuille-Ciseaux | Le gagnant reste | file d'attente |
 | 🐍 Snake | Snake | solo + classement |
 | 🏫 École | Quiz de la classe (culture générale + calcul) | tous ensemble |
-| 🕌 Mosquée | — lieu de prière, pas de jeu | |
+| 🕌 Mosquée | On y entre et on s'y promène (voir plus bas) | |
 | 👗 B Caftan | Memory des caftans | solo + classement |
 | 🍕 La Fabbrica | Pizzaiolo : attrape les ingrédients, pas l'ananas ! | solo + classement |
 | 🍔 My Smash | Smash Tower : empile les steaks | solo + classement |
@@ -53,6 +53,17 @@ Le site détecte automatiquement l'écran tactile :
 | 🌯 Snack Mounir | Livraison express (course de scooter) | solo + classement |
 
 Une **mini-carte** (en haut à gauche, ou bouton 🗺️ sur mobile) aide à se repérer. **Maj** pour courir.
+
+## La mosquée
+Ce n'est pas un jeu : on entre et on se promène à l'intérieur avec son personnage (on y voit les autres joueurs,
+les gifles y sont désactivées). Quatre endroits, avec l'école malikite pour la prière et les ablutions :
+- 🕋 **Prier** (tapis devant le mihrab) : animation pas à pas de la prière, avec l'arabe, la phonétique et la traduction, et le tableau des 5 prières.
+- 💧 **Ablutions** (coin des robinets) : chaque étape illustrée, et les obligations.
+- 📚 **Bibliothèque** : douas pour chaque situation, hadiths (avec leurs sources), tasbih numérique pour le dhikr après la prière.
+- 📖 **Le Coran** : les 114 sourates en récitation arabe (Mishary Al-Afasy) ou en traduction française, lues depuis le-coran.com
+  (contenus libres de reproduction d'après ses mentions légales). Le son continue pendant qu'on se promène dans la mosquée.
+
+Le contenu religieux est dans `public/js/mosque/content.js`. C'est un résumé pédagogique : faites-le relire par une personne de confiance.
 
 ## Logos des enseignes
 Dépose une image dans `public/logos/` nommée comme le bâtiment : `fabbrica.png`, `mysmash.png`, `halles.png`,

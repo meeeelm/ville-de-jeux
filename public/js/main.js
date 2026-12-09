@@ -2,6 +2,10 @@ import { BUILDINGS, WORLD, PDP, ROADS, buildingAtDoor, doorSpot, collides } from
 import { City3D } from './city3d.js';
 import { GAMES } from './games/index.js';
 import { esc } from './util.js';
+import { MOSQUE, collidesMosque, mosqueZoneAt } from './mosque/interior.js';
+import { buildMosqueScene } from './mosque/scene.js';
+import { openZone, isModalOpen, onModalKey, close as closeModal, stopAudio } from './mosque/ui.js';
+import { DUAS } from './mosque/content.js';
 
 const $ = (s) => document.querySelector(s);
 const socket = io();
@@ -30,6 +34,7 @@ const state = {
   joy: { x: 0, y: 0 },    // joystick tactile (-1..1)
   near: null,
   game: null,
+  space: 'city',          // lieu où l'on marche : 'city' ou 'mosquee'
   gameStates: {},
   lastSent: { x: 0, y: 0, h: 0, rot: 0, t: 0 },
   lastSlap: 0,
@@ -211,7 +216,7 @@ socket.on('disconnect', () => {
 
 function trySlap() {
   const now = performance.now();
-  if (now - state.lastSlap < SLAP_COOLDOWN || state.me.h > 0.05) return;
+  if (now - state.lastSlap < SLAP_COOLDOWN || state.me.h > 0.05 || state.space !== 'city') return;
   state.lastSlap = now;
   city.avatar(state.me.id)?.slap();
   socket.emit('slap');
@@ -316,7 +321,7 @@ $('#btn-slap').addEventListener('pointerdown', (e) => {
 });
 const tapEnter = (e) => {
   e.preventDefault();
-  if (state.screen === 'city' && state.near && state.me.h <= 0.05) enterBuilding(state.near);
+  interact();
 };
 $('#btn-enter').addEventListener('pointerdown', tapEnter);
 $('#door-prompt').addEventListener('click', tapEnter);
@@ -347,6 +352,12 @@ const MOVE_KEYS = {
 
 window.addEventListener('keydown', (e) => {
   state.shift = e.shiftKey;
+  if (isModalOpen()) {
+    // fenêtre de la mosquée ouverte : Échap la ferme, les autres touches lui reviennent
+    if (e.key !== 'Escape' && document.activeElement?.tagName === 'INPUT') return;
+    onModalKey(e);
+    return;
+  }
   if (state.screen === 'game' && e.key === 'Escape' && document.activeElement?.id !== 'chat-input') {
     e.preventDefault();
     document.activeElement?.blur();
@@ -357,7 +368,7 @@ window.addEventListener('keydown', (e) => {
   if (state.screen === 'city') {
     if (MOVE_KEYS[e.code]) { state.keys.add(e.code); e.preventDefault(); }
     else if (e.code === 'Space' || e.code === 'KeyF') { e.preventDefault(); if (!e.repeat) trySlap(); }
-    else if (e.key === 'Enter' && state.near && state.me.h <= 0.05) { e.preventDefault(); enterBuilding(state.near); }
+    else if (e.key === 'Enter' && state.near) { e.preventDefault(); interact(); }
     else if (e.key === 't' || e.key === 'T') { e.preventDefault(); $('#chat-input').focus(); }
   } else if (state.screen === 'game') {
     if (e.key === 'Escape') { e.preventDefault(); leaveBuilding(); return; }
@@ -373,8 +384,65 @@ window.addEventListener('blur', () => state.keys.clear());
 
 /* ----------------------------- Bâtiments ----------------------------- */
 
+/* ----------------------------- La mosquée ----------------------------- */
+
+let mosqueScene = null;
+const DUA_IN = DUAS.find((d) => d.title === 'En entrant à la mosquée');
+const DUA_OUT = DUAS.find((d) => d.title === 'En sortant de la mosquée');
+
+// Action selon l'endroit où l'on est : porte d'un bâtiment, ou coin de la mosquée
+function interact() {
+  if (state.screen !== 'city' || !state.near || state.me.h > 0.05 || isModalOpen()) return;
+  if (state.space === 'mosquee') {
+    if (state.near.id === 'exit') leaveMosque();
+    else {
+      state.keys.clear();
+      resetJoystick();
+      openZone(state.near.id);
+    }
+  } else if (state.near.interior) enterMosque(state.near);
+  else enterBuilding(state.near);
+}
+
+function enterMosque(b) {
+  show('loading');
+  $('#loading-icon').textContent = b.icon;
+  $('#loading-title').textContent = 'Entrée dans la mosquée…';
+  $('#loading-tip').innerHTML = `On entre du pied droit en disant :<br><span class="ar" dir="rtl" lang="ar">${esc(DUA_IN.ar)}</span><br><i>${esc(DUA_IN.ph)}</i><br>« ${esc(DUA_IN.fr)} »`;
+  const bar = $('#loading-bar');
+  bar.style.transition = 'none';
+  bar.style.width = '0%';
+  bar.offsetWidth;
+  bar.style.transition = 'width 1.4s ease-in-out';
+  bar.style.width = '100%';
+  mosqueScene ??= buildMosqueScene();
+  setTimeout(() => {
+    if (state.screen !== 'loading') return;
+    const sp = MOSQUE.spawn;
+    Object.assign(state.me, { x: sp.x, y: sp.y, rot: sp.rot, h: 0, vx: 0, vy: 0, vz: 0, location: 'mosquee' });
+    state.space = 'mosquee';
+    city.yaw = sp.yaw;
+    document.body.classList.add('in-mosque');
+    socket.emit('building:enter', 'mosquee', { x: sp.x, y: sp.y });
+    show('city');
+  }, 1500);
+}
+
+function leaveMosque() {
+  closeModal();
+  stopAudio();
+  const b = BUILDINGS.find((x) => x.id === 'mosquee');
+  const spot = doorSpot(b);
+  Object.assign(state.me, { x: spot.x, y: spot.y, rot: spot.rot, h: 0, vx: 0, vy: 0, vz: 0, location: 'city' });
+  state.space = 'city';
+  city.yaw = spot.yaw;
+  document.body.classList.remove('in-mosque');
+  socket.emit('building:leave', { x: spot.x, y: spot.y });
+  show('city');
+  toast(`En sortant : ${DUA_OUT.ph} — « ${DUA_OUT.fr} »`);
+}
+
 function enterBuilding(b) {
-  if (b.noGame) { toast(`${b.icon} ${b.message}`); return; }
   const def = GAMES[b.id];
   show('loading');
   $('#loading-icon').textContent = b.icon;
@@ -449,11 +517,12 @@ const angleLerp = (a, b, k) => {
 };
 
 function moveWithBounce(me, dx, dy, bounce) {
+  const hit = state.space === 'mosquee' ? collidesMosque : collides;
   const nx = me.x + dx;
-  if (!collides(nx, me.y)) me.x = nx;
+  if (!hit(nx, me.y)) me.x = nx;
   else if (bounce) me.vx = -me.vx * 0.55;
   const ny = me.y + dy;
-  if (!collides(me.x, ny)) me.y = ny;
+  if (!hit(me.x, ny)) me.y = ny;
   else if (bounce) me.vy = -me.vy * 0.55;
 }
 
@@ -489,7 +558,7 @@ function update(dt) {
   for (const k of state.keys) { ix += MOVE_KEYS[k][0]; iy += MOVE_KEYS[k][1]; }
   ix += state.joy.x;
   iy -= state.joy.y; // vers le haut de l'écran = avancer
-  const canWalk = !airborne && Math.hypot(me.vx, me.vy) < 150;
+  const canWalk = !airborne && Math.hypot(me.vx, me.vy) < 150 && !isModalOpen();
   me.moving = canWalk && !!(ix || iy);
   if (me.moving) {
     const len = Math.hypot(ix, iy);
@@ -524,11 +593,17 @@ function update(dt) {
   }
 
   // porte à proximité ?
-  const near = (!airborne && buildingAtDoor(me.x, me.y)) || null;
+  const inMosque = state.space === 'mosquee';
+  const near = (!airborne && (inMosque ? mosqueZoneAt(me.x, me.y) : buildingAtDoor(me.x, me.y))) || null;
   if (near !== state.near) {
     state.near = near;
     const prompt = $('#door-prompt');
-    if (near) {
+    const enterBtn = $('#btn-enter');
+    enterBtn.innerHTML = inMosque && near ? `${near.icon}<span>${esc(near.title)}</span>` : '🚪<span>Entrer</span>';
+    if (near && inMosque) {
+      prompt.innerHTML = isTouch() ? `Touche ${near.icon} ${near.prompt}` : `Appuie sur <kbd>Entrée</kbd> ${near.prompt}`;
+      prompt.classList.remove('hidden');
+    } else if (near) {
       prompt.innerHTML = near.noGame
         ? `${near.icon} <b>${esc(near.name)}</b> — ${esc(near.message)}`
         : isTouch()
@@ -610,12 +685,14 @@ function frame(t) {
     update(dt);
     const counts = {};
     const visible = [];
+    const here = state.space; // 'city' ou 'mosquee'
     for (const p of [state.me, ...state.players.values()]) {
-      if (p.location === 'city') visible.push(p);
-      else counts[p.location] = (counts[p.location] || 0) + 1;
+      if (p.location === here) visible.push(p);
+      if (p.location !== 'city') counts[p.location] = (counts[p.location] || 0) + 1;
     }
-    city.render(dt, t, { players: visible, me: state.me, nearId: state.near?.id, counts });
-    drawMinimap(t);
+    const interior = here === 'mosquee' ? mosqueScene : null;
+    city.render(dt, t, { players: visible, me: state.me, nearId: state.near?.id, counts, interior });
+    if (!interior) drawMinimap(t);
   } else if (state.me) {
     for (const p of state.players.values()) { p.x = p.tx; p.y = p.ty; p.h = p.th || 0; }
   }

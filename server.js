@@ -4,6 +4,8 @@ const path = require('path');
 const fs = require('fs');
 const { Server } = require('socket.io');
 const GAMES = require('./games');
+// Lieux où l'on se promène (pas un jeu) : les joueurs s'y déplacent comme en ville
+const SPACES = new Set(['mosquee']);
 
 const app = express();
 const server = http.createServer(app);
@@ -138,7 +140,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('move', (d) => {
-    if (!me || me.location !== 'city') return;
+    if (!me || (me.location !== 'city' && !SPACES.has(me.location))) return;
     const x = Number(d?.x);
     const y = Number(d?.y);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -189,8 +191,16 @@ io.on('connection', (socket) => {
     if (t) pushChat(room, { name: me.name, color: me.color, text: t });
   });
 
-  socket.on('building:enter', (gameId) => {
-    if (!me || me.location !== 'city' || !Object.hasOwn(GAMES, gameId)) return;
+  socket.on('building:enter', (gameId, pos) => {
+    if (!me || me.location !== 'city') return;
+    if (SPACES.has(gameId)) {
+      // on entre dans un lieu où l'on marche : nouvelle position à l'intérieur
+      me.location = gameId;
+      if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) { me.x = pos.x; me.y = pos.y; me.h = 0; }
+      io.to(room.code).emit('player:location', { id: me.id, location: gameId, x: me.x, y: me.y });
+      return;
+    }
+    if (!Object.hasOwn(GAMES, gameId)) return;
     me.location = gameId;
     socket.join(`${room.code}:${gameId}`);
     GAMES[gameId].enter(room.games[gameId], me, gameCtx(room, gameId));
@@ -203,16 +213,17 @@ io.on('connection', (socket) => {
     const gameId = me.location;
     me.location = 'city';
     if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) { me.x = pos.x; me.y = pos.y; }
+    io.to(room.code).emit('player:location', { id: me.id, location: 'city', x: me.x, y: me.y });
+    if (SPACES.has(gameId)) return;
     socket.leave(`${room.code}:${gameId}`);
     GAMES[gameId].leave(room.games[gameId], me, gameCtx(room, gameId));
-    io.to(room.code).emit('player:location', { id: me.id, location: 'city', x: me.x, y: me.y });
     emitGame(room, gameId);
   }
 
   socket.on('building:leave', (pos) => leaveBuilding(pos));
 
   socket.on('game:action', (d) => {
-    if (!me || !d || me.location !== d.game) return;
+    if (!me || !d || me.location !== d.game || !Object.hasOwn(GAMES, d.game)) return;
     GAMES[d.game].action(room.games[d.game], me, d, gameCtx(room, d.game));
     emitGame(room, d.game);
   });

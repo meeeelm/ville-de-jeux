@@ -8,7 +8,7 @@ export const toZ = (y) => (y - WORLD.h / 2) * S;
 
 /* ----------------------------- Textes ----------------------------- */
 
-function textCanvas(text, { font = '700 52px system-ui, sans-serif', color = '#fff', bg = 'rgba(20,24,44,.85)', height = 84, pad = 26 } = {}) {
+export function textCanvas(text, { font = '700 52px system-ui, sans-serif', color = '#fff', bg = 'rgba(20,24,44,.85)', height = 84, pad = 26 } = {}) {
   const c = document.createElement('canvas');
   let ctx = c.getContext('2d');
   ctx.font = font;
@@ -38,7 +38,89 @@ function textCanvas(text, { font = '700 52px system-ui, sans-serif', color = '#f
   return { tex, aspect: w / height };
 }
 
-function makeSprite(text, heightM, opts) {
+const shade = (hex, k) => {
+  const c = new THREE.Color(hex);
+  return `#${c.multiplyScalar(k).getHexString()}`;
+};
+
+// Enseigne texte : fond dégradé aux couleurs du bâtiment, liseré, pictogramme et nom
+function signTexture(b, aspect, accent) {
+  const W = 1024;
+  const H = Math.round(W / aspect);
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  const base = b.style?.type === 'mosque' ? '#1b4332' : b.style?.roof || '#333';
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, shade(base, 1.25));
+  g.addColorStop(1, shade(base, 0.7));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.roundRect(16, 16, W - 32, H - 32, 26);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,.35)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(32, 32, W - 64, H - 64, 18);
+  ctx.stroke();
+  // pastille avec le pictogramme
+  const r = H * 0.3;
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(60 + r, H / 2, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.font = `${Math.round(r * 1.2)}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(b.icon, 60 + r, H / 2 + 4);
+  // nom
+  const left = 60 + r * 2 + 30;
+  const maxW = W - left - 60;
+  const sub = b.style?.type === 'mosque' ? 'مسجد' : b.game ? `🎮 ${b.game}` : '';
+  let size = Math.round(H * (sub ? 0.36 : 0.46));
+  ctx.font = `900 ${size}px system-ui, sans-serif`;
+  while (ctx.measureText(b.name.toUpperCase()).width > maxW && size > 20) ctx.font = `900 ${--size}px system-ui, sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(0,0,0,.35)';
+  const ty = sub ? H * 0.42 : H / 2;
+  ctx.fillText(b.name.toUpperCase(), left + 4, ty + 5);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(b.name.toUpperCase(), left, ty);
+  if (sub) {
+    ctx.font = `700 ${Math.round(H * 0.2)}px system-ui, sans-serif`;
+    ctx.fillStyle = accent;
+    ctx.fillText(sub, left + 2, H * 0.74);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+// Enseigne logo : fond clair et logo centré sans déformation
+function logoTexture(img, aspect) {
+  const H = 512;
+  const W = Math.round(H * aspect);
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fffdf7';
+  ctx.fillRect(0, 0, W, H);
+  const pad = 24;
+  const k = Math.min((W - pad * 2) / img.width, (H - pad * 2) / img.height);
+  ctx.drawImage(img, (W - img.width * k) / 2, (H - img.height * k) / 2, img.width * k, img.height * k);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+export function makeSprite(text, heightM, opts) {
   const { tex, aspect } = textCanvas(text, opts);
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
   sprite.scale.set(heightM * aspect, heightM, 1);
@@ -363,6 +445,7 @@ export class City3D {
     const label = makeSprite('⭕ Rond-point PDP', 0.8, { bg: 'rgba(255,183,3,.95)', color: '#1b1f33', font: '800 56px system-ui, sans-serif' });
     label.position.set(cx, 6.2, cz);
     this.scene.add(label);
+    this.pdpLabel = label;
     // palmiers / arbres de l'îlot
     for (const a of [0.6, 2.7, 4.6]) {
       this.tree(cx + Math.cos(a) * 3.8, cz + Math.sin(a) * 3.8, 0.8);
@@ -446,12 +529,15 @@ export class City3D {
       g.add(f);
       return { f, width: s.axis === 'z' ? W : D };
     };
+    const frontWidth = SIDES[b.door].axis === 'z' ? W : D;
+    const signZone = Math.min(frontWidth - 2, 7.5) / 2 + 0.9; // demi-largeur réservée à l'enseigne
     for (const side of Object.keys(SIDES)) {
       const { f, width } = facade(side);
       const isDoor = side === b.door;
       for (const fy of floors) {
         for (let x = -width / 2 + 1.6; x <= width / 2 - 1.5; x += 2.4) {
           if (isDoor && fy < 4 && Math.abs(x) < (st.awning ? width / 2 : 2)) continue;
+          if (isDoor && fy >= 3.4 && Math.abs(x) < signZone) continue; // pas de fenêtre derrière l'enseigne
           add(winGeo, winMat, x, fy, 0.03, f);
           if (mosque) add(archGeo, winMat, x, fy + 0.65, 0.03, f);
         }
@@ -482,16 +568,56 @@ export class City3D {
       add(new THREE.BoxGeometry(3.2, 0.15, 1.1), roofMat, 0, 3.25, 0.55, front);
     }
 
-    // enseigne (remplacée par le logo s'il existe)
-    const { tex, aspect } = textCanvas(`${b.icon} ${b.name}`, { font: '700 56px system-ui, sans-serif' });
-    const signMat = mk({ map: tex, roughness: 0.6 });
-    const sign = add(new THREE.PlaneGeometry(1, 1), signMat, 0, st.awning ? 4.6 : 4.2, 0.07, front);
-    sign.castShadow = false;
-    const fitSign = (a, hM) => {
-      const w = Math.min(hM * a, FW - 1);
-      sign.scale.set(w, w / a, 1);
+    // enseigne : panneau encadré et éclairé (texte stylisé, ou logo s'il existe)
+    const accent = st.awning?.[0] && st.awning[0] !== st.wall ? st.awning[0] : (mosque ? '#e9c46a' : '#ffd166');
+    const board = new THREE.Group();
+    front.add(board);
+    const frameMat = mk({ color: mosque ? '#e9c46a' : st.roof, roughness: 0.4, metalness: 0.3 });
+    const frame = add(new THREE.BoxGeometry(1, 1, 0.2), frameMat, 0, 0, 0.1, board);
+    const faceMat = mk({ roughness: 0.5, emissive: '#ffffff', emissiveIntensity: 0.28 });
+    const face = add(new THREE.PlaneGeometry(1, 1), faceMat, 0, 0, 0.205, board);
+    face.castShadow = false;
+    const lampMat = mk({ color: '#fff3c4', emissive: '#ffd166', emissiveIntensity: 0.9 });
+    const lamps = [-1, 1].map((sx) => {
+      const arm = add(new THREE.BoxGeometry(0.06, 0.06, 0.55), frameMat, 0, 0, 0.3, board);
+      const bulb = add(new THREE.SphereGeometry(0.11, 10, 8), lampMat, 0, 0, 0.55, board);
+      return { arm, bulb, sx };
+    });
+    const layoutBoard = (w, h, tex) => {
+      faceMat.map?.dispose?.();
+      faceMat.map = tex;
+      faceMat.emissiveMap = tex;
+      faceMat.needsUpdate = true;
+      frame.scale.set(w + 0.24, h + 0.24, 1);
+      face.scale.set(w, h, 1);
+      board.position.set(0, (st.awning ? 4.0 : 3.75) + h / 2, 0.02);
+      for (const l of lamps) {
+        l.arm.position.set(l.sx * w * 0.3, h / 2 + 0.25, 0.3);
+        l.bulb.position.set(l.sx * w * 0.3, h / 2 + 0.2, 0.56);
+      }
     };
-    fitSign(aspect, 1.0);
+    const signW = Math.min(FW - 2, 7.5);
+    const signH = 1.5;
+    layoutBoard(signW, signH, signTexture(b, signW / signH, accent));
+
+    // petite enseigne en drapeau, perpendiculaire à la façade (visible en arrivant par la rue)
+    const blade = new THREE.Group();
+    blade.position.set(FW / 2 - 0.5, 3.7, 0);
+    front.add(blade);
+    add(new THREE.BoxGeometry(0.06, 0.06, 0.8), frameMat, 0, 0.62, 0.4, blade);
+    const { tex: iconTex } = textCanvas(b.icon, { font: '96px system-ui, sans-serif', bg: accent, height: 140, pad: 22, color: '#fff' });
+    const bladeMat = mk({ map: iconTex, roughness: 0.5, emissive: '#ffffff', emissiveMap: iconTex, emissiveIntensity: 0.25, side: THREE.DoubleSide });
+    const bladeFace = add(new THREE.PlaneGeometry(1.0, 1.0), bladeMat, 0, 0, 0.8, blade);
+    bladeFace.rotation.y = Math.PI / 2;
+    bladeFace.castShadow = false;
+
+    // remplace le texte par le logo (appelé quand l'image est chargée)
+    const setLogo = (img) => {
+      const a = img.width / img.height;
+      const h = Math.min(2.6, H - 4.2);
+      const w = Math.min(h * a + 0.4, FW - 2);
+      layoutBoard(w, h, logoTexture(img, w / h));
+    };
 
     // détails
     const extras = st.extras || [];
@@ -537,26 +663,19 @@ export class City3D {
 
     this.scene.add(g);
     const box = new THREE.Box3(new THREE.Vector3(cx - W / 2, 0, cz - D / 2), new THREE.Vector3(cx + W / 2, H + 3.4, cz + D / 2));
-    return { def: b, group: g, mats, doorMat, box, H: mosque ? H * 2.1 : H, badge: null, count: 0, opacity: 1, sign, signMat, fitSign };
+    return { def: b, group: g, mats, doorMat, box, H: mosque ? H * 2.1 : H, badge: null, count: 0, opacity: 1, setLogo };
   }
 
   // Remplace les enseignes par les logos présents dans public/logos/
   async loadLogos() {
     let available = [];
     try { available = await (await fetch('/logos.json')).json(); } catch { return; }
-    const loader = new THREE.TextureLoader();
     for (const bd of this.buildings) {
       const file = available.find((f) => f.replace(/\.[^.]+$/, '').toLowerCase() === bd.def.id);
       if (!file) continue;
-      loader.load(`/logos/${file}`, (tex) => {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 4;
-        bd.signMat.map = tex;
-        bd.signMat.alphaTest = 0.05;
-        bd.signMat.needsUpdate = true;
-        bd.fitSign(tex.image.width / tex.image.height, 2.0);
-        bd.sign.position.y = bd.def.style?.awning ? 5.2 : 4.7;
-      });
+      const img = new Image();
+      img.onload = () => bd.setLogo(img);
+      img.src = `/logos/${file}`;
     }
   }
 
@@ -660,7 +779,9 @@ export class City3D {
 
   avatar(id) { return this.avatars.get(id); }
 
-  render(dt, t, { players, me, nearId, counts }) {
+  // space : 'city' (la ville) ou un intérieur ({ scene, walls, update }) comme la mosquée
+  render(dt, t, { players, me, nearId, counts, interior = null }) {
+    const scene = interior ? interior.scene : this.scene;
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     const size = this.renderer.getSize(new THREE.Vector2());
@@ -678,25 +799,30 @@ export class City3D {
       if (!av) {
         av = new Avatar(p);
         this.avatars.set(p.id, av);
-        this.scene.add(av.group);
       }
+      if (av.group.parent !== scene) scene.add(av.group);
       av.group.visible = true;
       av.update(dt, p);
     }
     for (const [id, av] of this.avatars) if (!seen.has(id)) av.group.visible = false;
 
-    for (const bd of this.buildings) {
-      bd.doorMat.emissiveIntensity = bd.def.id === nearId ? 0.35 + Math.sin(t / 150) * 0.25 : 0;
-      this.setCount(bd, counts[bd.def.id] || 0);
+    if (interior) interior.update(t);
+    else {
+      for (const bd of this.buildings) {
+        bd.doorMat.emissiveIntensity = bd.def.id === nearId ? 0.35 + Math.sin(t / 150) * 0.25 : 0;
+        this.setCount(bd, counts[bd.def.id] || 0);
+      }
+      this.jet.scale.setScalar(1 + Math.sin(t / 250) * 0.25);
+      this.jet.position.y = 2.1 + Math.sin(t / 250) * 0.15;
     }
-
-    this.jet.scale.setScalar(1 + Math.sin(t / 250) * 0.25);
-    this.jet.position.y = 2.1 + Math.sin(t / 250) * 0.15;
     this.updateEffects(dt);
 
     // caméra
     const target = new THREE.Vector3(toX(me.x), 1.2 + Math.min(me.h, 3) * 0.5, toZ(me.y));
+    if (this.lastScene !== scene) this.camTarget.copy(target); // changement de lieu : pas de glissement
+    this.lastScene = scene;
     this.camTarget.lerp(target, 1 - Math.exp(-dt * 10));
+    const occluders = interior ? interior.walls : this.buildings.map((bd) => bd.box);
     const dirFor = (pitch) => new THREE.Vector3(
       Math.sin(this.yaw) * Math.cos(pitch),
       Math.sin(pitch),
@@ -706,16 +832,22 @@ export class City3D {
     const freeDist = (pitch) => {
       const ray = new THREE.Ray(this.camTarget, dirFor(pitch));
       let d = Infinity;
-      for (const bd of this.buildings) if (ray.intersectBox(bd.box, p)) d = Math.min(d, p.distanceTo(this.camTarget));
+      for (const box of occluders) if (ray.intersectBox(box, p)) d = Math.min(d, p.distanceTo(this.camTarget));
       return d;
     };
     // si un bâtiment cache le joueur, la caméra monte au-dessus des toits ; sinon elle se rapproche
     let wantPitch = 1.45;
     let wantDist = this.dist;
-    for (let pt = this.pitch; pt <= 1.45; pt += 0.05) {
-      if (freeDist(pt) >= this.dist) { wantPitch = pt; break; }
+    if (interior) {
+      // à l'intérieur : la caméra reste sous le plafond et se rapproche si un mur gêne
+      wantPitch = this.pitch;
+      wantDist = Math.max(2.2, Math.min(this.dist, freeDist(this.pitch) - 0.4, 5.6 / Math.sin(this.pitch)));
+    } else {
+      for (let pt = this.pitch; pt <= 1.45; pt += 0.05) {
+        if (freeDist(pt) >= this.dist) { wantPitch = pt; break; }
+      }
+      if (wantPitch === 1.45) wantDist = Math.max(2.5, Math.min(this.dist, freeDist(1.45) - 0.5));
     }
-    if (wantPitch === 1.45) wantDist = Math.max(2.5, Math.min(this.dist, freeDist(1.45) - 0.5));
     const kk = 1 - Math.exp(-dt * 5);
     this.curPitch += (wantPitch - this.curPitch) * kk;
     this.curDist = wantDist < this.curDist ? wantDist : this.curDist + (wantDist - this.curDist) * kk;
@@ -727,6 +859,11 @@ export class City3D {
       this.camera.position.add(new THREE.Vector3((Math.random() - 0.5) * k, (Math.random() - 0.5) * k, (Math.random() - 0.5) * k));
     }
     this.camera.lookAt(this.camTarget);
+
+    if (interior) {
+      this.renderer.render(scene, this.camera);
+      return;
+    }
 
     // le soleil suit le joueur
     this.sun.position.set(this.camTarget.x + 18, 35, this.camTarget.z + 22);
@@ -749,6 +886,8 @@ export class City3D {
       }
     }
 
+    // l'étiquette du rond-point n'apparaît que de loin
+    this.pdpLabel.visible = this.camera.position.distanceTo(this.pdpLabel.position) > 22;
     this.renderer.render(this.scene, this.camera);
   }
 }
