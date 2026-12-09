@@ -16,6 +16,9 @@ export default {
 
     return {
       onState(s) {
+        // le serveur appelle les places A et B ; on les affiche X et O
+        const SIGN = { A: 'X', B: 'O' };
+        s = { ...s, X: s.A, O: s.B, turn: SIGN[s.turn], winner: SIGN[s.winner] || s.winner, board: s.board.map((c) => SIGN[c] || null) };
         const mySign = s.X?.id === api.me.id ? 'X' : s.O?.id === api.me.id ? 'O' : null;
         const side = (sign, p) => `<div class="side ${!s.winner && s.turn === sign && s.X && s.O ? 'turn' : ''}">
             <b style="color:${sign === 'X' ? '#ff6b6b' : '#4dd4ff'}">${sign}</b>

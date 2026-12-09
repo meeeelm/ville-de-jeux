@@ -1,4 +1,4 @@
-import { BUILDINGS, buildingAtDoor, doorSpot, collides } from './city.js';
+import { BUILDINGS, WORLD, PDP, ROADS, buildingAtDoor, doorSpot, collides } from './city.js';
 import { City3D } from './city3d.js';
 import { GAMES } from './games/index.js';
 import { esc } from './util.js';
@@ -18,7 +18,8 @@ const SLAP_COOLDOWN = 450;   // ms
 const KNOCK_SPEED = 560;     // vitesse horizontale de l'éjection (unités de carte / s)
 const KNOCK_UP = 9.5;        // vitesse verticale (m/s)
 const GRAVITY = 24;          // m/s²
-const WALK_SPEED = 230;      // unités de carte / s
+const WALK_SPEED = 240;      // unités de carte / s
+const RUN_SPEED = 400;       // en courant (Maj, ou joystick poussé à fond)
 
 const state = {
   screen: 'lobby',
@@ -318,6 +319,13 @@ const MOVE_KEYS = {
 };
 
 window.addEventListener('keydown', (e) => {
+  state.shift = e.shiftKey;
+  if (state.screen === 'game' && e.key === 'Escape' && document.activeElement?.id !== 'chat-input') {
+    e.preventDefault();
+    document.activeElement?.blur();
+    leaveBuilding();
+    return;
+  }
   if (document.activeElement?.tagName === 'INPUT') return;
   if (state.screen === 'city') {
     if (MOVE_KEYS[e.code]) { state.keys.add(e.code); e.preventDefault(); }
@@ -329,25 +337,22 @@ window.addEventListener('keydown', (e) => {
     state.game?.instance.onKey?.(e);
   }
 });
-window.addEventListener('keyup', (e) => state.keys.delete(e.code));
+window.addEventListener('keyup', (e) => {
+  state.shift = e.shiftKey;
+  state.keys.delete(e.code);
+  if (state.screen === 'game') state.game?.instance.onKeyUp?.(e);
+});
 window.addEventListener('blur', () => state.keys.clear());
 
 /* ----------------------------- Bâtiments ----------------------------- */
 
-const TIPS = {
-  ttt: 'Aligne 3 symboles avant ton adversaire. Les autres joueurs regardent la partie.',
-  reflex: "Attends que l'écran devienne VERT puis clique (ou Espace) le plus vite possible !",
-  rps: 'Le gagnant reste, le perdant retourne dans la file.',
-  snake: 'Mange les pommes, ne te mords pas la queue. Meilleur score de la session !',
-};
-
 function enterBuilding(b) {
-  if (b.closed) { toast('🚧 Ce bâtiment est encore en construction !'); return; }
+  if (b.noGame) { toast(`${b.icon} ${b.message}`); return; }
   const def = GAMES[b.id];
   show('loading');
   $('#loading-icon').textContent = b.icon;
-  $('#loading-title').textContent = `Chargement de ${b.name}…`;
-  $('#loading-tip').textContent = TIPS[b.id] || '';
+  $('#loading-title').textContent = `${b.name} — chargement de « ${b.game} »…`;
+  $('#loading-tip').textContent = b.tip || '';
   const bar = $('#loading-bar');
   bar.style.transition = 'none';
   bar.style.width = '0%';
@@ -362,7 +367,7 @@ function enterBuilding(b) {
   setTimeout(() => {
     if (state.screen !== 'loading') return;
     show('game');
-    $('#game-title').textContent = `${b.icon} ${b.name}`;
+    $('#game-title').innerHTML = `${b.icon} ${esc(b.name)} <span class="muted">· ${esc(b.game)}</span>`;
     const root = $('#game-root');
     root.innerHTML = '';
     const api = {
@@ -382,10 +387,10 @@ function leaveBuilding() {
   state.game = null;
   $('#game-root').innerHTML = '';
   const spot = doorSpot(b);
-  Object.assign(state.me, { x: spot.x, y: spot.y, h: 0, vx: 0, vy: 0, vz: 0, location: 'city' });
-  state.me.rot = b.door === 'bottom' ? 0 : Math.PI; // on ressort dos à la porte
-  city.yaw = b.door === 'bottom' ? 0 : Math.PI;
-  socket.emit('building:leave', spot);
+  // on ressort devant la porte, dos au bâtiment
+  Object.assign(state.me, { x: spot.x, y: spot.y, rot: spot.rot, h: 0, vx: 0, vy: 0, vz: 0, location: 'city' });
+  city.yaw = spot.yaw;
+  socket.emit('building:leave', { x: spot.x, y: spot.y });
   show('city');
 }
 $('#btn-leave').onclick = leaveBuilding;
@@ -466,7 +471,10 @@ function update(dt) {
     const right = [Math.cos(city.yaw), -Math.sin(city.yaw)];
     const mx = right[0] * ix + fwd[0] * iy;
     const my = right[1] * ix + fwd[1] * iy;
-    moveWithBounce(me, mx * WALK_SPEED * dt, my * WALK_SPEED * dt, false);
+    const joyFull = Math.hypot(state.joy.x, state.joy.y) > 0.92;
+    me.running = state.shift || joyFull;
+    const speed = me.running ? RUN_SPEED : WALK_SPEED;
+    moveWithBounce(me, mx * speed * dt, my * speed * dt, false);
     me.rot = angleLerp(me.rot, Math.atan2(mx, my), 1 - Math.exp(-dt * 16));
   }
 
@@ -494,18 +502,79 @@ function update(dt) {
     state.near = near;
     const prompt = $('#door-prompt');
     if (near) {
-      prompt.innerHTML = near.closed
-        ? `${near.icon} <b>${esc(near.name)}</b> — revenez bientôt !`
+      prompt.innerHTML = near.noGame
+        ? `${near.icon} <b>${esc(near.name)}</b> — ${esc(near.message)}`
         : isTouch()
-          ? `Touche 🚪 pour entrer dans <b>${near.icon} ${esc(near.name)}</b>`
-          : `Appuie sur <kbd>Entrée</kbd> pour entrer dans <b>${near.icon} ${esc(near.name)}</b>`;
+          ? `Touche 🚪 pour entrer dans <b>${near.icon} ${esc(near.name)}</b><br><small>🎮 ${esc(near.game)}</small>`
+          : `Appuie sur <kbd>Entrée</kbd> pour entrer dans <b>${near.icon} ${esc(near.name)}</b> <small>· 🎮 ${esc(near.game)}</small>`;
       prompt.classList.remove('hidden');
     } else {
       prompt.classList.add('hidden');
     }
-    $('#btn-enter').classList.toggle('hidden', !near || !!near.closed);
+    $('#btn-enter').classList.toggle('hidden', !near || !!near.noGame);
   }
 }
+
+/* ----------------------------- Mini-carte ----------------------------- */
+
+const mini = $('#minimap');
+const mctx = mini.getContext('2d');
+const MS = mini.width / WORLD.w;
+const miniBg = document.createElement('canvas');
+miniBg.width = mini.width;
+miniBg.height = mini.height;
+{
+  const c = miniBg.getContext('2d');
+  c.fillStyle = '#6fae55';
+  c.fillRect(0, 0, mini.width, mini.height);
+  c.fillStyle = '#5a5e6a';
+  for (const r of ROADS) c.fillRect(r.x * MS, r.y * MS, Math.max(2, r.w * MS), Math.max(2, r.h * MS));
+  c.strokeStyle = '#5a5e6a';
+  c.lineWidth = (PDP.ring - PDP.island) * MS;
+  c.beginPath();
+  c.arc(PDP.x * MS, PDP.y * MS, ((PDP.ring + PDP.island) / 2) * MS, 0, Math.PI * 2);
+  c.stroke();
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  for (const b of BUILDINGS) {
+    c.fillStyle = b.style?.wall || '#999';
+    c.fillRect(b.x * MS, b.y * MS, b.w * MS, b.h * MS);
+    c.font = `${Math.round(b.h * MS * 0.6)}px system-ui`;
+    c.fillText(b.icon, (b.x + b.w / 2) * MS, (b.y + b.h / 2) * MS + 1);
+  }
+  c.fillStyle = '#ffb703';
+  c.font = '800 9px system-ui';
+  c.fillText('PDP', PDP.x * MS, PDP.y * MS);
+}
+let miniT = 0;
+function drawMinimap(t) {
+  if (t - miniT < 100) return;
+  miniT = t;
+  mctx.drawImage(miniBg, 0, 0);
+  for (const p of state.players.values()) {
+    if (p.location !== 'city') continue;
+    mctx.fillStyle = p.color;
+    mctx.beginPath();
+    mctx.arc(p.x * MS, p.y * MS, 3, 0, Math.PI * 2);
+    mctx.fill();
+  }
+  const me = state.me;
+  mctx.save();
+  mctx.translate(me.x * MS, me.y * MS);
+  mctx.rotate(-me.rot + Math.PI);
+  mctx.fillStyle = '#fff';
+  mctx.strokeStyle = '#1b1f33';
+  mctx.lineWidth = 1.5;
+  mctx.beginPath();
+  mctx.moveTo(0, -6);
+  mctx.lineTo(4.5, 5);
+  mctx.lineTo(-4.5, 5);
+  mctx.closePath();
+  mctx.fill();
+  mctx.stroke();
+  mctx.restore();
+}
+$('#btn-map').onclick = () => document.body.classList.toggle('map-open');
 
 function frame(t) {
   const dt = Math.min(0.05, (t - lastT) / 1000);
@@ -519,6 +588,7 @@ function frame(t) {
       else counts[p.location] = (counts[p.location] || 0) + 1;
     }
     city.render(dt, t, { players: visible, me: state.me, nearId: state.near?.id, counts });
+    drawMinimap(t);
   } else if (state.me) {
     for (const p of state.players.values()) { p.x = p.tx; p.y = p.ty; p.h = p.th || 0; }
   }

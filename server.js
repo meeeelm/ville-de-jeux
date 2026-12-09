@@ -1,17 +1,25 @@
 const express = require('express');
 const http = require('http');
 const path = require('path');
+const fs = require('fs');
 const { Server } = require('socket.io');
+const GAMES = require('./games');
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 app.use(express.static(path.join(__dirname, 'public')));
+// Liste des logos présents dans public/logos (le client remplace alors l'enseigne par le logo)
+app.get('/logos.json', (req, res) => {
+  fs.readdir(path.join(__dirname, 'public/logos'), (err, files) => {
+    res.json(err ? [] : files.filter((f) => /\.(png|jpe?g|webp|svg)$/i.test(f)));
+  });
+});
 app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules/three/build')));
 
 const PORT = process.env.PORT || 3000;
-const WORLD = { w: 1200, h: 800 };
-const SPAWN = { x: 600, y: 400 };
+const WORLD = { w: 2400, h: 1800 };
+const SPAWN = { x: 1000, y: 400 };
 const MAX_PLAYERS = 16;
 const SLAP_RANGE = 60;      // portée de la gifle (unités de la carte)
 const SLAP_COOLDOWN = 450;  // ms entre deux gifles
@@ -32,174 +40,7 @@ function makeCode() {
   return code;
 }
 
-/* ------------------------------------------------------------------ */
-/*  Mini-jeux (logique côté serveur)                                   */
-/* ------------------------------------------------------------------ */
-
-const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
-const BEATS = { pierre: 'ciseaux', feuille: 'pierre', ciseaux: 'feuille' };
-
-const GAMES = {
-  // ---------- Morpion ----------
-  ttt: {
-    init: () => ({ board: Array(9).fill(null), X: null, O: null, turn: 'X', first: 'X', winner: null, line: null, wins: {} }),
-    reset(g) {
-      g.board = Array(9).fill(null);
-      g.first = g.first === 'X' ? 'O' : 'X';
-      g.turn = g.first;
-      g.winner = null;
-      g.line = null;
-    },
-    fill(g, present) {
-      for (const p of present) {
-        if (g.X === p.id || g.O === p.id) continue;
-        if (!g.X) g.X = p.id;
-        else if (!g.O) g.O = p.id;
-      }
-    },
-    enter(g, p, ctx) { this.fill(g, ctx.present()); },
-    leave(g, p, ctx) {
-      if (g.X !== p.id && g.O !== p.id) return;
-      if (g.X === p.id) g.X = null;
-      if (g.O === p.id) g.O = null;
-      this.reset(g);
-      this.fill(g, ctx.present());
-    },
-    action(g, p, d) {
-      const sign = g.X === p.id ? 'X' : g.O === p.id ? 'O' : null;
-      if (!sign) return;
-      if (d.type === 'reset') return this.reset(g);
-      if (d.type !== 'play') return;
-      const i = Number(d.cell);
-      if (!g.X || !g.O || g.winner || g.turn !== sign || !Number.isInteger(i) || i < 0 || i > 8 || g.board[i]) return;
-      g.board[i] = sign;
-      const line = LINES.find((l) => l.every((k) => g.board[k] === sign));
-      if (line) {
-        g.winner = sign;
-        g.line = line;
-        g.wins[p.id] = (g.wins[p.id] || 0) + 1;
-      } else if (g.board.every(Boolean)) {
-        g.winner = 'draw';
-      } else {
-        g.turn = sign === 'X' ? 'O' : 'X';
-      }
-    },
-    view(g, ctx) {
-      const who = (id) => (id ? { ...ctx.player(id), wins: g.wins[id] || 0 } : null);
-      return { board: g.board, X: who(g.X), O: who(g.O), turn: g.turn, winner: g.winner, line: g.line };
-    },
-  },
-
-  // ---------- Réflexes ----------
-  reflex: {
-    init: () => ({ phase: 'idle', scores: {}, winner: null, time: null, falseStarts: [], timer: null, goAt: 0 }),
-    enter() {},
-    leave(g, p, ctx) {
-      if (ctx.present().length === 0) {
-        clearTimeout(g.timer);
-        g.phase = 'idle';
-      }
-    },
-    action(g, p, d, ctx) {
-      if (d.type === 'start' && (g.phase === 'idle' || g.phase === 'done')) {
-        g.phase = 'wait';
-        g.winner = null;
-        g.time = null;
-        g.falseStarts = [];
-        clearTimeout(g.timer);
-        g.timer = setTimeout(() => {
-          if (g.phase !== 'wait') return;
-          g.phase = 'go';
-          g.goAt = Date.now();
-          ctx.emit();
-        }, 1500 + Math.random() * 3500);
-      } else if (d.type === 'click') {
-        if (g.phase === 'wait') {
-          if (!g.falseStarts.includes(p.id)) g.falseStarts.push(p.id);
-          if (ctx.present().every((q) => g.falseStarts.includes(q.id))) {
-            clearTimeout(g.timer);
-            g.phase = 'done';
-          }
-        } else if (g.phase === 'go' && !g.falseStarts.includes(p.id)) {
-          g.phase = 'done';
-          g.winner = p.id;
-          g.time = Date.now() - g.goAt;
-          g.scores[p.id] = (g.scores[p.id] || 0) + 1;
-        }
-      }
-    },
-    view(g, ctx) {
-      return {
-        phase: g.phase,
-        winner: g.winner ? ctx.player(g.winner) : null,
-        time: g.time,
-        falseStarts: g.falseStarts.map((id) => ctx.player(id)),
-        scores: ctx.present().map((p) => ({ ...ctx.player(p.id), score: g.scores[p.id] || 0 })).sort((a, b) => b.score - a.score),
-      };
-    },
-  },
-
-  // ---------- Pierre-Feuille-Ciseaux ----------
-  rps: {
-    init: () => ({ queue: [], picks: {}, scores: {}, last: null }),
-    enter(g, p) { if (!g.queue.includes(p.id)) g.queue.push(p.id); },
-    leave(g, p) {
-      const i = g.queue.indexOf(p.id);
-      if (i < 0) return;
-      g.queue.splice(i, 1);
-      if (i < 2) { g.picks = {}; g.last = null; }
-    },
-    action(g, p, d) {
-      if (d.type !== 'pick' || !Object.hasOwn(BEATS, d.choice)) return;
-      const duo = g.queue.slice(0, 2);
-      if (duo.length < 2 || !duo.includes(p.id) || g.picks[p.id]) return;
-      g.picks[p.id] = d.choice;
-      if (!duo.every((id) => g.picks[id])) return;
-      const [a, b] = duo;
-      const ca = g.picks[a];
-      const cb = g.picks[b];
-      let winner = null;
-      if (ca !== cb) winner = BEATS[ca] === cb ? a : b;
-      if (winner) g.scores[winner] = (g.scores[winner] || 0) + 1;
-      g.last = { a, b, ca, cb, winner };
-      g.picks = {};
-      // Le gagnant reste, le perdant retourne dans la file s'il y a du monde qui attend
-      if (winner && g.queue.length > 2) {
-        const loser = winner === a ? b : a;
-        g.queue.splice(g.queue.indexOf(loser), 1);
-        g.queue.push(loser);
-      }
-    },
-    view(g, ctx) {
-      const pl = (id) => ({ ...ctx.player(id), score: g.scores[id] || 0, picked: !!g.picks[id] });
-      return {
-        duo: g.queue.slice(0, 2).map(pl),
-        waiting: g.queue.slice(2).map(pl),
-        last: g.last && {
-          a: ctx.player(g.last.a), b: ctx.player(g.last.b),
-          ca: g.last.ca, cb: g.last.cb,
-          winner: g.last.winner,
-        },
-      };
-    },
-  },
-
-  // ---------- Snake (solo, classement partagé) ----------
-  snake: {
-    init: () => ({ scores: [] }),
-    enter() {},
-    leave() {},
-    action(g, p, d) {
-      if (d.type !== 'score') return;
-      const score = Math.max(0, Math.min(9999, Math.floor(Number(d.score) || 0)));
-      if (!score) return;
-      g.scores.push({ name: p.name, color: p.color, score });
-      g.scores.sort((a, b) => b.score - a.score);
-      g.scores.length = Math.min(g.scores.length, 10);
-    },
-    view(g) { return { scores: g.scores }; },
-  },
-};
+/* Les mini-jeux sont dans games.js */
 
 function newRoom(code) {
   const games = {};
@@ -369,7 +210,7 @@ io.on('connection', (socket) => {
       // On garde la session 2 minutes au cas où quelqu'un recharge la page
       r.deleteTimer = setTimeout(() => {
         if (r.players.size > 0) return;
-        clearTimeout(r.games.reflex.timer);
+        for (const g of Object.values(r.games)) clearTimeout(g.timer);
         rooms.delete(r.code);
       }, 120_000);
     }

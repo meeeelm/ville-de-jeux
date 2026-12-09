@@ -1,8 +1,8 @@
 // Rendu 3D de la ville avec Three.js.
 import * as THREE from 'three';
-import { WORLD, BUILDINGS, TREES, FOUNTAIN } from './city.js';
+import { WORLD, BUILDINGS, TREES, FOUNTAIN, PDP, ROADS, SIDEWALKS, ROAD_LINES, PARKS, FIELD } from './city.js';
 
-export const S = 1 / 20; // 1 unité de carte = 5 cm  →  la ville fait 60 m × 40 m
+export const S = 1 / 20; // 1 unité de carte = 5 cm
 export const toX = (x) => (x - WORLD.w / 2) * S;
 export const toZ = (y) => (y - WORLD.h / 2) * S;
 
@@ -51,8 +51,8 @@ const SLAP_TIME = 0.35;
 
 class Avatar {
   constructor(p) {
-    this.group = new THREE.Group(); // position + orientation
-    this.body = new THREE.Group();  // saut, roulade quand on vole
+    this.group = new THREE.Group();
+    this.body = new THREE.Group();
     this.group.add(this.body);
 
     const mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.45 });
@@ -64,7 +64,6 @@ class Avatar {
     torso.position.y = 0.7;
     torso.castShadow = true;
     this.body.add(torso);
-
     for (const sx of [-1, 1]) {
       const eye = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), white);
       eye.position.set(sx * 0.15, 1.0, 0.34);
@@ -72,34 +71,26 @@ class Avatar {
       pupil.position.set(sx * 0.15, 1.0, 0.45);
       this.body.add(eye, pupil);
     }
-
-    // bras : le droit sert à gifler
-    const makeArm = (side) => {
+    const makeArm = (x) => {
       const pivot = new THREE.Group();
       pivot.rotation.order = 'YXZ';
-      pivot.position.set(side * 0.4, 0.88, 0);
+      pivot.position.set(x, 0.88, 0);
       const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.3, 4, 10), mat);
       arm.position.y = -0.22;
       const hand = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 12), handMat);
       hand.position.y = -0.46;
       arm.castShadow = hand.castShadow = true;
       pivot.add(arm, hand);
-      pivot.rotation.z = side * 0.25;
+      pivot.rotation.z = Math.sign(x) * 0.25;
       this.body.add(pivot);
       return pivot;
     };
-    this.armR = makeArm(1);
-    this.armL = makeArm(-1);
-    // le personnage regarde vers +Z ; le bras « droit » est côté -X vu de face → on le met côté gauche de l'écran
-    this.armR.position.x = -0.4;
-    this.armR.rotation.z = -0.25;
-    this.armL.position.x = 0.4;
-    this.armL.rotation.z = 0.25;
+    this.armR = makeArm(-0.4); // bras droit du personnage (il regarde vers +Z)
+    this.armL = makeArm(0.4);
 
     this.label = makeSprite(p.name, 0.42);
     this.label.position.y = 1.85;
     this.group.add(this.label);
-
     this.slapT = 0;
     this.walk = 0;
   }
@@ -111,22 +102,16 @@ class Avatar {
     this.group.rotation.y = p.rot;
     const airborne = p.h > 0.05;
     this.body.position.y = p.h;
-
-    // marche : petit rebond
     if (p.moving && !airborne) {
-      this.walk += dt * 14;
+      this.walk += dt * (p.running ? 20 : 14);
       this.body.position.y += Math.abs(Math.sin(this.walk)) * 0.12;
     } else this.walk = 0;
-
-    // roulade en l'air
     if (airborne) this.body.rotation.x += dt * 13;
     else {
       let r = this.body.rotation.x % (Math.PI * 2);
       if (r > Math.PI) r -= Math.PI * 2;
       this.body.rotation.x = r * Math.exp(-dt * 18);
     }
-
-    // animation de gifle (bras droit qui balaie devant)
     if (this.slapT > 0) {
       this.slapT += dt;
       const u = Math.min(1, this.slapT / SLAP_TIME);
@@ -137,22 +122,21 @@ class Avatar {
       this.armR.rotation.x *= Math.exp(-dt * 15);
       this.armR.rotation.y *= Math.exp(-dt * 15);
     }
-    // les bras se balancent en marchant
     const swing = p.moving && !airborne ? Math.sin(this.walk) * 0.5 : 0;
     this.armL.rotation.x = swing;
     if (this.slapT === 0) this.armR.rotation.x += (-swing - this.armR.rotation.x) * 0.3;
   }
-
-  dispose(scene) {
-    scene.remove(this.group);
-    this.group.traverse((o) => {
-      o.geometry?.dispose();
-      if (o.material) { o.material.map?.dispose(); o.material.dispose(); }
-    });
-  }
 }
 
 /* ----------------------------- Ville ----------------------------- */
+
+// orientation d'une façade : normale vers l'extérieur
+const SIDES = {
+  bottom: { rot: 0, axis: 'z', sign: 1 },
+  top: { rot: Math.PI, axis: 'z', sign: -1 },
+  right: { rot: Math.PI / 2, axis: 'x', sign: 1 },
+  left: { rot: -Math.PI / 2, axis: 'x', sign: -1 },
+};
 
 export class City3D {
   constructor(canvas, { lowPower = false } = {}) {
@@ -165,32 +149,34 @@ export class City3D {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#9fd3f0');
-    this.scene.fog = new THREE.Fog('#9fd3f0', 55, 130);
+    this.scene.fog = new THREE.Fog('#9fd3f0', 60, 150);
 
     this.camera = new THREE.PerspectiveCamera(55, 1, 0.1, 400);
-    this.yaw = 0;      // rotation de la caméra autour du joueur
-    this.pitch = 0.75; // inclinaison
-    this.dist = 13;    // distance souhaitée (molette)
-    this.curDist = 13; // distance réelle (raccourcie si un mur gêne)
-    this.curPitch = 0.75; // inclinaison réelle (la caméra monte au-dessus des toits si besoin)
+    this.yaw = 0;
+    this.pitch = 0.75;
+    this.dist = 13;
+    this.curDist = 13;
+    this.curPitch = 0.75;
     this.shakeT = 0;
     this.camTarget = new THREE.Vector3();
 
-    const hemi = new THREE.HemisphereLight('#ffffff', '#4f6e3f', 1.3);
-    const sun = new THREE.DirectionalLight('#fff2dc', 2.4);
-    sun.position.set(18, 35, 22);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(lowPower ? 1024 : 2048, lowPower ? 1024 : 2048);
-    Object.assign(sun.shadow.camera, { left: -38, right: 38, top: 30, bottom: -30, near: 1, far: 100 });
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.03;
-    this.scene.add(hemi, sun);
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#4f6e3f', 1.3));
+    // le soleil suit le joueur pour que les ombres restent nettes partout dans la grande ville
+    this.sun = new THREE.DirectionalLight('#fff2dc', 2.4);
+    this.sun.castShadow = true;
+    const sm = lowPower ? 1024 : 2048;
+    this.sun.shadow.mapSize.set(sm, sm);
+    Object.assign(this.sun.shadow.camera, { left: -36, right: 36, top: 36, bottom: -36, near: 1, far: 120 });
+    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.normalBias = 0.03;
+    this.scene.add(this.sun, this.sun.target);
 
     this.avatars = new Map();
     this.buildings = [];
     this.effects = [];
     this.buildWorld();
     this.bindInput();
+    this.loadLogos();
   }
 
   /* ---------- décor ---------- */
@@ -204,167 +190,374 @@ export class City3D {
     return m;
   }
 
+  box(w, h, d, color, x, y, z, parent = this.scene, extra = {}) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), extra.material || new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra }));
+    m.position.set(x, y, z);
+    m.castShadow = m.receiveShadow = true;
+    parent.add(m);
+    return m;
+  }
+
   buildWorld() {
-    // sol
-    const far = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: '#6aa64f', roughness: 1 }));
+    const far = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshStandardMaterial({ color: '#6aa64f', roughness: 1 }));
     far.rotation.x = -Math.PI / 2;
     far.position.y = -0.02;
     far.receiveShadow = true;
     this.scene.add(far);
     this.flat(0, 0, WORLD.w, WORLD.h, '#7cbd5f', 0);
 
-    // trottoirs, routes, marquages
-    this.flat(0, 300, WORLD.w, 200, '#cfc8ba', 0.01);
-    this.flat(390, 0, 60, WORLD.h, '#cfc8ba', 0.012);
-    this.flat(750, 0, 60, WORLD.h, '#cfc8ba', 0.012);
-    this.flat(0, 335, WORLD.w, 130, '#4a4e5a', 0.02);
-    this.flat(400, 0, 40, WORLD.h, '#4a4e5a', 0.022);
-    this.flat(760, 0, 40, WORLD.h, '#4a4e5a', 0.022);
-    for (let x = 10; x < WORLD.w; x += 48) {
-      if ((x > 380 && x < 460) || (x > 740 && x < 820)) continue;
-      this.flat(x, 398, 26, 4, '#f2e8cf', 0.03);
+    for (const r of SIDEWALKS) this.flat(r.x, r.y, r.w, r.h, '#cfc8ba', 0.01);
+    for (const p of PARKS) this.flat(p.x, p.y, p.w, p.h, '#5f9e46', 0.008);
+    for (const r of ROADS) this.flat(r.x, r.y, r.w, r.h, '#4a4e5a', 0.02 + (r.w < r.h ? 0.002 : 0));
+    for (const l of ROAD_LINES) {
+      for (let x = l.x0 + 10; x < l.x1; x += 48) {
+        if (ROADS.some((r) => r.w < r.h && x + 26 > r.x - 10 && x < r.x + r.w + 10)) continue;
+        this.flat(x, l.y - 2, 26, 4, '#f2e8cf', 0.03);
+      }
     }
+    // passages piétons devant les bâtiments de l'avenue
     for (const b of BUILDINGS) {
       const cx = b.x + b.w / 2;
-      for (let i = 0; i < 6; i++) this.flat(cx - 38 + i * 14, b.door === 'bottom' ? 345 : 425, 8, 30, '#f4f4f4', 0.03);
+      let y = null;
+      if (b.door === 'bottom' && b.y + b.h < 300) y = 345;
+      if (b.door === 'top' && b.y > 500 && b.y < 800) y = 425;
+      if (y !== null) for (let i = 0; i < 6; i++) this.flat(cx - 38 + i * 14, y, 8, 30, '#f4f4f4', 0.03);
     }
-    // parc
-    this.flat(40, 540, 320, 230, '#5f9e46', 0.008);
 
     // haies autour de la ville
     const hedgeMat = new THREE.MeshStandardMaterial({ color: '#2f6b3a', roughness: 0.9 });
-    const hedge = (x, y, w, h) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w * S, 0.9, h * S), hedgeMat);
-      m.position.set(toX(x + w / 2), 0.45, toZ(y + h / 2));
-      m.castShadow = m.receiveShadow = true;
-      this.scene.add(m);
-    };
+    const hedge = (x, y, w, h) => this.box(w * S, 0.9, h * S, null, toX(x + w / 2), 0.45, toZ(y + h / 2), this.scene, { material: hedgeMat });
     hedge(-12, -12, WORLD.w + 24, 12);
     hedge(-12, WORLD.h, WORLD.w + 24, 12);
     hedge(-12, 0, 12, WORLD.h);
     hedge(WORLD.w, 0, 12, WORLD.h);
 
     // arbres
+    const trunkGeo = new THREE.CylinderGeometry(0.18, 0.26, 1.5, 8);
+    const leafGeo = new THREE.IcosahedronGeometry(1.2, 0);
+    const leafGeo2 = new THREE.IcosahedronGeometry(0.75, 0);
     const trunkMat = new THREE.MeshStandardMaterial({ color: '#7f5539', roughness: 0.9 });
     const leafMat = new THREE.MeshStandardMaterial({ color: '#2d6a4f', roughness: 0.8, flatShading: true });
     const leafMat2 = new THREE.MeshStandardMaterial({ color: '#40916c', roughness: 0.8, flatShading: true });
-    for (const [x, y] of TREES) {
+    const tree = (x, z, s = 1) => {
       const g = new THREE.Group();
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.26, 1.5, 8), trunkMat);
+      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
       trunk.position.y = 0.75;
-      const l1 = new THREE.Mesh(new THREE.IcosahedronGeometry(1.2, 0), leafMat);
+      const l1 = new THREE.Mesh(leafGeo, leafMat);
       l1.position.y = 2.2;
-      const l2 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.75, 0), leafMat2);
+      const l2 = new THREE.Mesh(leafGeo2, leafMat2);
       l2.position.set(0.2, 3.0, 0.1);
       for (const m of [trunk, l1, l2]) { m.castShadow = true; g.add(m); }
-      g.position.set(toX(x), 0, toZ(y));
+      g.position.set(x, 0, z);
+      g.scale.setScalar(s);
       g.rotation.y = Math.random() * Math.PI;
       this.scene.add(g);
-    }
+    };
+    for (const [x, y] of TREES) tree(toX(x), toZ(y));
+    this.tree = tree;
+    this.buildField();
+    this.buildRoundabout();
 
-    // fontaine
+    // fontaine du parc
     const stone = new THREE.MeshStandardMaterial({ color: '#b8b2a6', roughness: 0.8 });
-    const water = new THREE.MeshStandardMaterial({ color: '#4cc9f0', roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.85 });
+    this.waterMat = new THREE.MeshStandardMaterial({ color: '#4cc9f0', roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.85 });
     const r = FOUNTAIN.r * S;
     const fx = toX(FOUNTAIN.x);
     const fz = toZ(FOUNTAIN.y);
     const basin = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.05, 0.6, 32), stone);
     basin.position.set(fx, 0.3, fz);
-    const pool = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.85, r * 0.85, 0.05, 32), water);
+    const pool = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.85, r * 0.85, 0.05, 32), this.waterMat);
     pool.position.set(fx, 0.58, fz);
     const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 1.5, 12), stone);
     pillar.position.set(fx, 1.0, fz);
     const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.3, 0.3, 20), stone);
     bowl.position.set(fx, 1.75, fz);
-    this.jet = new THREE.Mesh(new THREE.SphereGeometry(0.35, 16, 12), water);
+    this.jet = new THREE.Mesh(new THREE.SphereGeometry(0.35, 16, 12), this.waterMat);
     this.jet.position.set(fx, 2.1, fz);
     for (const m of [basin, pillar, bowl]) { m.castShadow = m.receiveShadow = true; }
     this.scene.add(basin, pool, pillar, bowl, this.jet);
 
-    // lampadaires
+    // lampadaires le long de l'avenue
     const poleMat = new THREE.MeshStandardMaterial({ color: '#33384d', roughness: 0.5, metalness: 0.4 });
     const bulbMat = new THREE.MeshStandardMaterial({ color: '#fff3c4', emissive: '#ffd166', emissiveIntensity: 0.8 });
-    for (const [x, y] of [[100, 318], [330, 318], [870, 318], [1100, 318], [100, 482], [330, 482], [870, 482], [1100, 482]]) {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 3.4, 8), poleMat);
-      pole.position.set(toX(x), 1.7, toZ(y));
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), bulbMat);
-      bulb.position.set(toX(x), 3.5, toZ(y));
-      pole.castShadow = true;
-      this.scene.add(pole, bulb);
+    const poleGeo = new THREE.CylinderGeometry(0.07, 0.1, 3.4, 8);
+    const bulbGeo = new THREE.SphereGeometry(0.22, 12, 10);
+    for (let x = 120; x < WORLD.w; x += 240) {
+      if (ROADS.some((rd) => rd.w < rd.h && Math.abs(x - (rd.x + rd.w / 2)) < 70)) continue;
+      if (BUILDINGS.some((b) => (b.door === 'bottom' || b.door === 'top') && b.y < 800 && Math.abs(x - (b.x + b.w / 2)) < 70)) continue;
+      for (const y of [318, 482]) {
+        const pole = new THREE.Mesh(poleGeo, poleMat);
+        pole.position.set(toX(x), 1.7, toZ(y));
+        pole.castShadow = true;
+        const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+        bulb.position.set(toX(x), 3.5, toZ(y));
+        this.scene.add(pole, bulb);
+      }
     }
 
     for (const b of BUILDINGS) this.buildings.push(this.makeBuilding(b));
   }
 
+  buildField() {
+    const f = FIELD;
+    this.flat(f.x, f.y, f.w, f.h, '#4f9a3a', 0.009);
+    const white = '#f4f4f4';
+    const line = (x, y, w, h) => this.flat(x, y, w, h, white, 0.012);
+    line(f.x, f.y, f.w, 3); line(f.x, f.y + f.h - 3, f.w, 3);
+    line(f.x, f.y, 3, f.h); line(f.x + f.w - 3, f.y, 3, f.h);
+    line(f.x + f.w / 2 - 1.5, f.y, 3, f.h);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.8, 1.95, 40), new THREE.MeshStandardMaterial({ color: white }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(toX(f.x + f.w / 2), 0.013, toZ(f.y + f.h / 2));
+    this.scene.add(ring);
+    const postMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.4 });
+    for (const gx of [f.x + 4, f.x + f.w - 4]) {
+      const cz = toZ(f.y + f.h / 2);
+      for (const dz of [-1.6, 1.6]) this.box(0.12, 1.4, 0.12, null, toX(gx), 0.7, cz + dz, this.scene, { material: postMat });
+      this.box(0.12, 0.12, 3.3, null, toX(gx), 1.4, cz, this.scene, { material: postMat });
+    }
+  }
+
+  buildRoundabout() {
+    const cx = toX(PDP.x);
+    const cz = toZ(PDP.y);
+    const add = (mesh, y) => {
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(cx, y, cz);
+      mesh.receiveShadow = true;
+      this.scene.add(mesh);
+    };
+    add(new THREE.Mesh(new THREE.RingGeometry(PDP.ring * S, (PDP.ring + 32) * S, 72), new THREE.MeshStandardMaterial({ color: '#cfc8ba' })), 0.011);
+    add(new THREE.Mesh(new THREE.RingGeometry(PDP.island * S, PDP.ring * S, 72), new THREE.MeshStandardMaterial({ color: '#4a4e5a', roughness: 0.95 })), 0.024);
+    // pointillés du rond-point
+    const mid = ((PDP.island + PDP.ring) / 2) * S;
+    const dashMat = new THREE.MeshStandardMaterial({ color: '#f2e8cf' });
+    for (let i = 0; i < 28; i++) {
+      const a = (i / 28) * Math.PI * 2;
+      const d = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.18), dashMat);
+      d.rotation.x = -Math.PI / 2;
+      d.rotation.z = -a + Math.PI / 2;
+      d.position.set(cx + Math.cos(a) * mid, 0.03, cz + Math.sin(a) * mid);
+      this.scene.add(d);
+    }
+    // îlot central
+    const curb = new THREE.Mesh(new THREE.CylinderGeometry(PDP.island * S, PDP.island * S + 0.1, 0.3, 48), new THREE.MeshStandardMaterial({ color: '#d9d4c7' }));
+    curb.position.set(cx, 0.15, cz);
+    const grass = new THREE.Mesh(new THREE.CylinderGeometry(PDP.island * S - 0.3, PDP.island * S - 0.3, 0.32, 48), new THREE.MeshStandardMaterial({ color: '#5aa043' }));
+    grass.position.set(cx, 0.17, cz);
+    curb.receiveShadow = grass.receiveShadow = true;
+    this.scene.add(curb, grass);
+    // monument PDP : socle + panneaux sur 4 faces
+    const base = this.box(2.4, 1.0, 2.4, '#e9e3d5', cx, 0.8, cz);
+    base.material.roughness = 0.6;
+    this.box(1.6, 3.2, 1.6, '#1b1f33', cx, 2.9, cz);
+    const { tex } = textCanvas('PDP', { font: '900 120px system-ui, sans-serif', color: '#ffb703', bg: '#1b1f33', height: 160, pad: 30 });
+    const faceMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 });
+    for (let i = 0; i < 4; i++) {
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.0), faceMat);
+      const a = (i * Math.PI) / 2;
+      plane.position.set(cx + Math.sin(a) * 0.81, 3.4, cz + Math.cos(a) * 0.81);
+      plane.rotation.y = a;
+      this.scene.add(plane);
+    }
+    const label = makeSprite('⭕ Rond-point PDP', 0.8, { bg: 'rgba(255,183,3,.95)', color: '#1b1f33', font: '800 56px system-ui, sans-serif' });
+    label.position.set(cx, 6.2, cz);
+    this.scene.add(label);
+    // palmiers / arbres de l'îlot
+    for (const a of [0.6, 2.7, 4.6]) {
+      this.tree(cx + Math.cos(a) * 3.8, cz + Math.sin(a) * 3.8, 0.8);
+    }
+  }
+
+  /* ---------- bâtiments ---------- */
+
   makeBuilding(b) {
+    const st = b.style || {};
     const g = new THREE.Group();
     const W = b.w * S;
     const D = b.h * S;
-    const H = b.height * S;
+    const H = (st.height || 150) * S;
     const cx = toX(b.x + b.w / 2);
     const cz = toZ(b.y + b.h / 2);
     g.position.set(cx, 0, cz);
     const mats = [];
     const mk = (opts) => { const m = new THREE.MeshStandardMaterial({ transparent: true, ...opts }); mats.push(m); return m; };
-    const wallMat = mk({ color: b.wall, roughness: 0.85 });
-    const roofMat = mk({ color: b.roof, roughness: 0.7 });
-    const winMat = mk({ color: b.closed ? '#5c677d' : '#ffe8a3', emissive: b.closed ? '#000000' : '#ffcf66', emissiveIntensity: 0.35, roughness: 0.2 });
-    const doorMat = mk({ color: b.closed ? '#5a5a5a' : '#7a4a1c', emissive: '#ffb703', emissiveIntensity: 0, roughness: 0.6 });
-
-    const add = (geo, mat, x, y, z, ry = 0) => {
+    const add = (geo, mat, x, y, z, parent = g) => {
       const m = new THREE.Mesh(geo, mat);
       m.position.set(x, y, z);
-      m.rotation.y = ry;
       m.castShadow = m.receiveShadow = true;
-      g.add(m);
+      parent.add(m);
       return m;
     };
+    const mosque = st.type === 'mosque';
+    const wallMat = mk({ color: st.wall || '#ccc', roughness: 0.85 });
+    const roofMat = mk({ color: st.roof || '#666', roughness: 0.7 });
+    const winMat = mk({ color: b.closed ? '#5c677d' : '#ffe8a3', emissive: '#ffcf66', emissiveIntensity: 0.3, roughness: 0.2 });
+    const glassMat = mk({ color: '#bde0fe', emissive: '#a2d2ff', emissiveIntensity: 0.35, roughness: 0.1, metalness: 0.2 });
+    const doorMat = mk({ color: '#7a4a1c', emissive: '#ffb703', emissiveIntensity: 0, roughness: 0.6 });
+    const gold = mk({ color: '#e9c46a', metalness: 0.7, roughness: 0.3 });
 
+    // murs
     add(new THREE.BoxGeometry(W, H, D), wallMat, 0, H / 2, 0);
-    add(new THREE.BoxGeometry(W + 0.5, 0.35, D + 0.5), roofMat, 0, H + 0.17, 0);
-    const roof = add(new THREE.ConeGeometry(Math.SQRT1_2, 1, 4), roofMat, 0, H + 0.35 + 1.4, 0, Math.PI / 4);
-    roof.scale.set(W + 0.3, 2.8, D + 0.3);
-    roof.rotation.y = 0;
-    roof.geometry.rotateY(Math.PI / 4);
 
-    // fenêtres sur les 4 façades
-    const doorSide = b.door === 'bottom' ? 1 : -1; // +Z (sud) ou -Z (nord)
+    // toit
+    if (mosque) {
+      add(new THREE.BoxGeometry(W + 0.3, 0.4, D + 0.3), wallMat, 0, H + 0.2, 0);
+      const r = Math.min(W, D) * 0.3;
+      const dome = add(new THREE.SphereGeometry(r, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), roofMat, 0, H + 0.4, 0);
+      dome.scale.y = 1.15;
+      add(new THREE.CylinderGeometry(r * 1.02, r * 1.02, 0.6, 32), wallMat, 0, H + 0.4, 0);
+      add(new THREE.SphereGeometry(0.25, 12, 10), gold, 0, H + 0.4 + r * 1.15 + 0.2, 0);
+      add(new THREE.CylinderGeometry(0.05, 0.05, 1, 6), gold, 0, H + 0.4 + r * 1.15 + 0.8, 0);
+      // minaret
+      const mx = W / 2 - 1.3;
+      const mz = -D / 2 + 1.3;
+      const mh = H * 2.1;
+      add(new THREE.CylinderGeometry(0.85, 1.0, mh, 16), wallMat, mx, mh / 2, mz);
+      add(new THREE.CylinderGeometry(1.3, 1.3, 0.35, 16), roofMat, mx, mh * 0.78, mz);
+      add(new THREE.CylinderGeometry(0.7, 0.85, 1.6, 16), wallMat, mx, mh + 0.8, mz);
+      const cap = add(new THREE.SphereGeometry(0.72, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), roofMat, mx, mh + 1.6, mz);
+      cap.scale.y = 1.3;
+      add(new THREE.CylinderGeometry(0.04, 0.04, 1.2, 6), gold, mx, mh + 2.9, mz);
+    } else if (st.roofType === 'flat') {
+      add(new THREE.BoxGeometry(W + 0.3, 0.5, D + 0.3), roofMat, 0, H + 0.25, 0);
+      add(new THREE.BoxGeometry(W * 0.3, 1.0, D * 0.25), mk({ color: '#adb5bd', metalness: 0.4, roughness: 0.5 }), -W * 0.2, H + 1.0, -D * 0.15);
+    } else {
+      add(new THREE.BoxGeometry(W + 0.5, 0.35, D + 0.5), roofMat, 0, H + 0.17, 0);
+      const cone = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4);
+      cone.rotateY(Math.PI / 4);
+      const roof = add(cone, roofMat, 0, H + 0.35 + 1.4, 0);
+      roof.scale.set(W + 0.3, 2.8, D + 0.3);
+    }
+
+    // façades : fenêtres sur les 4 côtés
+    const doorSide = SIDES[b.door];
     const winGeo = new THREE.BoxGeometry(1.1, 1.3, 0.1);
+    const archGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.1, 16, 1, false, 0, Math.PI);
+    archGeo.rotateX(Math.PI / 2);
+    archGeo.rotateZ(Math.PI / 2);
     const floors = H > 6 ? [2.3, H - 2.2] : [H / 2];
-    for (const fy of floors) {
-      for (const side of [1, -1]) {
-        for (let x = -W / 2 + 1.6; x <= W / 2 - 1.5; x += 2.4) {
-          if (side === doorSide && Math.abs(x) < 2 && fy < 4) continue;
-          add(winGeo, winMat, x, fy, side * (D / 2 + 0.03));
+    const facade = (side) => {
+      const f = new THREE.Group();
+      const s = SIDES[side];
+      f.rotation.y = s.rot;
+      const half = s.axis === 'z' ? D / 2 : W / 2;
+      f.position[s.axis] = s.sign * half;
+      g.add(f);
+      return { f, width: s.axis === 'z' ? W : D };
+    };
+    for (const side of Object.keys(SIDES)) {
+      const { f, width } = facade(side);
+      const isDoor = side === b.door;
+      for (const fy of floors) {
+        for (let x = -width / 2 + 1.6; x <= width / 2 - 1.5; x += 2.4) {
+          if (isDoor && fy < 4 && Math.abs(x) < (st.awning ? width / 2 : 2)) continue;
+          add(winGeo, winMat, x, fy, 0.03, f);
+          if (mosque) add(archGeo, winMat, x, fy + 0.65, 0.03, f);
         }
       }
-      for (const side of [1, -1]) {
-        for (let z = -D / 2 + 1.6; z <= D / 2 - 1.5; z += 2.4) add(winGeo, winMat, side * (W / 2 + 0.03), fy, z, Math.PI / 2);
-      }
     }
 
-    // porte, auvent, enseigne
-    const fz = doorSide * (D / 2);
-    add(new THREE.BoxGeometry(2.3, 3.0, 0.2), roofMat, 0, 1.5, fz + doorSide * 0.04);
-    add(new THREE.BoxGeometry(1.8, 2.7, 0.22), doorMat, 0, 1.35, fz + doorSide * 0.1);
-    add(new THREE.SphereGeometry(0.09, 10, 8), mk({ color: '#ffd166', metalness: 0.6, roughness: 0.3 }), 0.6, 1.3, fz + doorSide * 0.24);
-    add(new THREE.BoxGeometry(3.2, 0.15, 1.1), roofMat, 0, 3.25, fz + doorSide * 0.55);
-    if (b.closed) {
-      const plank = mk({ color: '#ffb703', roughness: 0.6 });
-      for (const a of [0.6, -0.6]) {
-        const p = add(new THREE.BoxGeometry(2.4, 0.25, 0.1), plank, 0, 1.4, fz + doorSide * 0.28);
-        p.rotation.z = a;
+    // façade d'entrée : porte, vitrines, auvent, enseigne
+    const { f: front, width: FW } = facade(b.door);
+    add(new THREE.BoxGeometry(2.3, 3.0, 0.2), mosque ? gold : roofMat, 0, 1.5, 0.04, front);
+    add(new THREE.BoxGeometry(1.8, 2.7, 0.22), doorMat, 0, 1.35, 0.1, front);
+    if (mosque) add(new THREE.CylinderGeometry(1.15, 1.15, 0.2, 20, 1, false, -Math.PI / 2, Math.PI), gold, 0, 3.0, 0.04, front).rotation.x = Math.PI / 2;
+    add(new THREE.SphereGeometry(0.09, 10, 8), gold, 0.6, 1.3, 0.24, front);
+    if (st.awning) {
+      // vitrines de part et d'autre de la porte
+      for (const sx of [-1, 1]) add(new THREE.BoxGeometry(Math.min(3, FW / 2 - 2), 1.8, 0.12), glassMat, sx * (1.5 + Math.min(3, FW / 2 - 2) / 2 + 0.3), 1.5, 0.05, front);
+      // auvent rayé
+      const aw = Math.min(FW - 1, 11);
+      const n = Math.max(6, Math.round(aw / 0.8));
+      const awning = new THREE.Group();
+      for (let i = 0; i < n; i++) {
+        const m = mk({ color: st.awning[i % st.awning.length], roughness: 0.8, side: THREE.DoubleSide });
+        add(new THREE.BoxGeometry(aw / n, 0.06, 1.4), m, -aw / 2 + (i + 0.5) * (aw / n), 0, 0.7, awning);
       }
+      awning.position.set(0, 3.15, 0);
+      awning.rotation.x = 0.35;
+      front.add(awning);
+    } else {
+      add(new THREE.BoxGeometry(3.2, 0.15, 1.1), roofMat, 0, 3.25, 0.55, front);
     }
+
+    // enseigne (remplacée par le logo s'il existe)
     const { tex, aspect } = textCanvas(`${b.icon} ${b.name}`, { font: '700 56px system-ui, sans-serif' });
     const signMat = mk({ map: tex, roughness: 0.6 });
-    const sh = 1.0;
-    const sw = Math.min(sh * aspect, W - 1);
-    add(new THREE.PlaneGeometry(sw, sw / aspect), signMat, 0, 4.2, fz + doorSide * 0.06, doorSide > 0 ? 0 : Math.PI).castShadow = false;
+    const sign = add(new THREE.PlaneGeometry(1, 1), signMat, 0, st.awning ? 4.6 : 4.2, 0.07, front);
+    sign.castShadow = false;
+    const fitSign = (a, hM) => {
+      const w = Math.min(hM * a, FW - 1);
+      sign.scale.set(w, w / a, 1);
+    };
+    fitSign(aspect, 1.0);
+
+    // détails
+    const extras = st.extras || [];
+    if (extras.includes('flag')) {
+      add(new THREE.CylinderGeometry(0.06, 0.08, 7, 8), mk({ color: '#adb5bd', metalness: 0.6, roughness: 0.3 }), FW / 2 + 1.2, 3.5, 1.5, front);
+      const colors = ['#0055a4', '#ffffff', '#ef4135'];
+      colors.forEach((c, i) => add(new THREE.BoxGeometry(0.55, 1.1, 0.03), mk({ color: c, roughness: 0.8 }), FW / 2 + 1.5 + i * 0.55, 6.3, 1.5, front));
+    }
+    if (extras.includes('clock')) {
+      const clock = add(new THREE.CylinderGeometry(0.75, 0.75, 0.12, 28), mk({ color: '#ffffff', roughness: 0.4 }), 0, H - 1.1, 0.1, front);
+      clock.rotation.x = Math.PI / 2;
+      add(new THREE.BoxGeometry(0.06, 0.5, 0.04), mk({ color: '#111' }), 0, H - 0.9, 0.18, front);
+      const hand = add(new THREE.BoxGeometry(0.4, 0.06, 0.04), mk({ color: '#111' }), 0.18, H - 1.1, 0.18, front);
+      hand.castShadow = false;
+    }
+    if (extras.includes('chimney')) {
+      add(new THREE.BoxGeometry(0.9, 2.6, 0.9), mk({ color: '#9c6644', roughness: 0.9 }), W / 2 - 1.6, H + 1.6, 0);
+    }
+    if (extras.includes('crates')) {
+      const cols = ['#e63946', '#2a9d8f', '#ffb703', '#457b9d', '#f77f00', '#06d6a0'];
+      let k = 0;
+      for (const sx of [-1, 1]) {
+        for (let i = 0; i < 3; i++) {
+          for (let j = 0; j < 3 - i; j++) {
+            add(new THREE.BoxGeometry(0.9, 0.7, 0.9), mk({ color: cols[k++ % cols.length], roughness: 0.7 }), sx * (FW / 2 - 1.6) + (j - 1) * 0.95 * sx, 0.35 + i * 0.72, 1.4, front);
+          }
+        }
+      }
+      // grand rideau métallique de l'entrepôt
+      const shutter = add(new THREE.BoxGeometry(4.2, 3.8, 0.15), mk({ color: '#adb5bd', metalness: 0.5, roughness: 0.4 }), -FW / 2 + 4.5, 1.9, 0.05, front);
+      shutter.castShadow = false;
+    }
+    if (extras.includes('fruits')) {
+      const fruitCols = ['#e63946', '#f77f00', '#ffd60a', '#80b918', '#9d4edd'];
+      for (const sx of [-1, 1]) {
+        add(new THREE.BoxGeometry(2.8, 0.8, 1.1), mk({ color: '#a47148', roughness: 0.9 }), sx * 3.2, 0.4, 1.2, front);
+        for (let i = 0; i < 12; i++) {
+          add(new THREE.SphereGeometry(0.17, 10, 8), mk({ color: fruitCols[(i + (sx > 0 ? 2 : 0)) % fruitCols.length], roughness: 0.5 }),
+            sx * 3.2 - 1.15 + (i % 6) * 0.46, 0.92, 0.95 + Math.floor(i / 6) * 0.45, front);
+        }
+      }
+    }
 
     this.scene.add(g);
     const box = new THREE.Box3(new THREE.Vector3(cx - W / 2, 0, cz - D / 2), new THREE.Vector3(cx + W / 2, H + 3.4, cz + D / 2));
-    return { def: b, group: g, mats, doorMat, box, H, badge: null, count: 0, opacity: 1 };
+    return { def: b, group: g, mats, doorMat, box, H: mosque ? H * 2.1 : H, badge: null, count: 0, opacity: 1, sign, signMat, fitSign };
+  }
+
+  // Remplace les enseignes par les logos présents dans public/logos/
+  async loadLogos() {
+    let available = [];
+    try { available = await (await fetch('/logos.json')).json(); } catch { return; }
+    const loader = new THREE.TextureLoader();
+    for (const bd of this.buildings) {
+      const file = available.find((f) => f.replace(/\.[^.]+$/, '').toLowerCase() === bd.def.id);
+      if (!file) continue;
+      loader.load(`/logos/${file}`, (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        bd.signMat.map = tex;
+        bd.signMat.alphaTest = 0.05;
+        bd.signMat.needsUpdate = true;
+        bd.fitSign(tex.image.width / tex.image.height, 2.0);
+        bd.sign.position.y = bd.def.style?.awning ? 5.2 : 4.7;
+      });
+    }
   }
 
   setCount(bd, n) {
@@ -381,7 +574,6 @@ export class City3D {
   /* ---------- caméra ---------- */
 
   bindInput() {
-    // 1 doigt / souris : tourner la caméra — 2 doigts : pincer pour zoomer
     const pts = new Map();
     let pinch = null;
     const spread = () => {
@@ -404,7 +596,7 @@ export class City3D {
         this.pitch = Math.max(0.15, Math.min(1.35, this.pitch + (cur.y - prev.y) * k * 0.7));
       } else if (pts.size === 2 && pinch) {
         const d = spread();
-        this.dist = Math.max(5, Math.min(26, this.dist * pinch / d));
+        this.dist = Math.max(5, Math.min(30, this.dist * pinch / d));
         pinch = d;
       }
     });
@@ -416,7 +608,7 @@ export class City3D {
     this.canvas.addEventListener('pointercancel', end);
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
-      this.dist = Math.max(5, Math.min(26, this.dist * (e.deltaY > 0 ? 1.1 : 0.9)));
+      this.dist = Math.max(5, Math.min(30, this.dist * (e.deltaY > 0 ? 1.1 : 0.9)));
     }, { passive: false });
   }
 
@@ -429,15 +621,13 @@ export class City3D {
     sprite.position.set(toX(p.x), (p.h || 0) + 2.4, toZ(p.y));
     this.scene.add(sprite);
     this.effects.push({ obj: sprite, t: 0, life: 0.9, kind: 'text', base: sprite.scale.clone() });
-    // étoiles d'impact
     const mat = new THREE.MeshBasicMaterial({ color: '#ffd166', transparent: true });
     for (let i = 0; i < 12; i++) {
       const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.12), mat.clone());
       s.position.set(toX(p.x), (p.h || 0) + 1, toZ(p.y));
       const a = Math.random() * Math.PI * 2;
-      const v = new THREE.Vector3(Math.cos(a) * 4, 3 + Math.random() * 4, Math.sin(a) * 4);
       this.scene.add(s);
-      this.effects.push({ obj: s, t: 0, life: 0.6, kind: 'star', v });
+      this.effects.push({ obj: s, t: 0, life: 0.6, kind: 'star', v: new THREE.Vector3(Math.cos(a) * 4, 3 + Math.random() * 4, Math.sin(a) * 4) });
     }
   }
 
@@ -447,7 +637,7 @@ export class City3D {
       const u = e.t / e.life;
       if (e.kind === 'text') {
         e.obj.position.y += dt * 1.5;
-        const k = u < 0.15 ? 0.5 + u / 0.15 * 0.8 : 1.3 - (u - 0.15) * 0.4;
+        const k = u < 0.15 ? 0.5 + (u / 0.15) * 0.8 : 1.3 - (u - 0.15) * 0.4;
         e.obj.scale.copy(e.base).multiplyScalar(k);
       } else {
         e.v.y -= 15 * dt;
@@ -470,20 +660,17 @@ export class City3D {
 
   avatar(id) { return this.avatars.get(id); }
 
-  // players : joueurs visibles en ville {id,name,color,x,y,h,rot,moving}
   render(dt, t, { players, me, nearId, counts }) {
-    // taille du canvas
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     const size = this.renderer.getSize(new THREE.Vector2());
     if (size.x !== w || size.y !== h) {
       this.renderer.setSize(w, h, false);
       this.camera.aspect = w / h;
-      this.camera.fov = w < h ? 72 : 55; // vue plus large en mode portrait
+      this.camera.fov = w < h ? 72 : 55;
       this.camera.updateProjectionMatrix();
     }
 
-    // personnages
     const seen = new Set();
     for (const p of players) {
       seen.add(p.id);
@@ -496,11 +683,8 @@ export class City3D {
       av.group.visible = true;
       av.update(dt, p);
     }
-    for (const [id, av] of this.avatars) {
-      if (!seen.has(id)) av.group.visible = false;
-    }
+    for (const [id, av] of this.avatars) if (!seen.has(id)) av.group.visible = false;
 
-    // portes et compteurs
     for (const bd of this.buildings) {
       bd.doorMat.emissiveIntensity = bd.def.id === nearId ? 0.35 + Math.sin(t / 150) * 0.25 : 0;
       this.setCount(bd, counts[bd.def.id] || 0);
@@ -510,11 +694,9 @@ export class City3D {
     this.jet.position.y = 2.1 + Math.sin(t / 250) * 0.15;
     this.updateEffects(dt);
 
-    // caméra qui suit le joueur
+    // caméra
     const target = new THREE.Vector3(toX(me.x), 1.2 + Math.min(me.h, 3) * 0.5, toZ(me.y));
     this.camTarget.lerp(target, 1 - Math.exp(-dt * 10));
-    // Si un bâtiment cache le joueur, la caméra monte au-dessus des toits ;
-    // en dernier recours elle se rapproche.
     const dirFor = (pitch) => new THREE.Vector3(
       Math.sin(this.yaw) * Math.cos(pitch),
       Math.sin(pitch),
@@ -524,11 +706,10 @@ export class City3D {
     const freeDist = (pitch) => {
       const ray = new THREE.Ray(this.camTarget, dirFor(pitch));
       let d = Infinity;
-      for (const bd of this.buildings) {
-        if (ray.intersectBox(bd.box, p)) d = Math.min(d, p.distanceTo(this.camTarget));
-      }
+      for (const bd of this.buildings) if (ray.intersectBox(bd.box, p)) d = Math.min(d, p.distanceTo(this.camTarget));
       return d;
     };
+    // si un bâtiment cache le joueur, la caméra monte au-dessus des toits ; sinon elle se rapproche
     let wantPitch = 1.45;
     let wantDist = this.dist;
     for (let pt = this.pitch; pt <= 1.45; pt += 0.05) {
@@ -538,7 +719,6 @@ export class City3D {
     const kk = 1 - Math.exp(-dt * 5);
     this.curPitch += (wantPitch - this.curPitch) * kk;
     this.curDist = wantDist < this.curDist ? wantDist : this.curDist + (wantDist - this.curDist) * kk;
-    // sécurité : jamais à l'intérieur d'un mur
     this.curDist = Math.min(this.curDist, Math.max(2.5, freeDist(this.curPitch) - 0.5));
     this.camera.position.copy(this.camTarget).addScaledVector(dirFor(this.curPitch), this.curDist);
     if (this.shakeT > 0) {
@@ -548,6 +728,10 @@ export class City3D {
     }
     this.camera.lookAt(this.camTarget);
 
+    // le soleil suit le joueur
+    this.sun.position.set(this.camTarget.x + 18, 35, this.camTarget.z + 22);
+    this.sun.target.position.copy(this.camTarget);
+
     // bâtiments entre la caméra et le joueur → transparents
     const dir = this.camTarget.clone().sub(this.camera.position);
     const len = dir.length();
@@ -556,7 +740,9 @@ export class City3D {
     for (const bd of this.buildings) {
       const blocking = ray.intersectBox(bd.box, hit) && hit.distanceTo(this.camera.position) < len - 0.5;
       const goal = blocking ? 0.22 : 1;
+      if (Math.abs(goal - bd.opacity) < 0.005 && bd.opacity === goal) continue;
       bd.opacity += (goal - bd.opacity) * (1 - Math.exp(-dt * 10));
+      if (Math.abs(goal - bd.opacity) < 0.005) bd.opacity = goal;
       for (const m of bd.mats) {
         m.opacity = bd.opacity;
         m.depthWrite = bd.opacity > 0.98;

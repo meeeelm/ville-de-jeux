@@ -31,13 +31,31 @@ Le site détecte automatiquement l'écran tactile :
 - Astuce : « Ajouter à l'écran d'accueil » depuis le navigateur → le jeu s'ouvre en plein écran comme une appli.
 
 ## Les bâtiments
-| Bâtiment | Jeu |
-|---|---|
-| ❌ Morpion | 1 contre 1, les autres regardent |
-| ⚡ Réflexes | Tout le monde dans le bâtiment : premier à cliquer quand ça passe au vert |
-| ✂️ Pierre-Feuille-Ciseaux | Le gagnant reste, le perdant retourne dans la file |
-| 🐍 Snake | Solo, avec classement partagé de la session |
-| 🚧 En construction | Place libre pour ton prochain jeu ! |
+| Bâtiment | Jeu | Joueurs |
+|---|---|---|
+| ❌ Morpion | Morpion | 1 contre 1 (les autres regardent) |
+| ⚡ Réflexes | Premier à cliquer quand ça passe au vert | tous ensemble |
+| ✂️ Pierre-Feuille-Ciseaux | Le gagnant reste | file d'attente |
+| 🐍 Snake | Snake | solo + classement |
+| 🏫 École | Quiz de la classe (culture générale + calcul) | tous ensemble |
+| 🕌 Mosquée | — lieu de prière, pas de jeu | |
+| 👗 B Caftan | Memory des caftans | solo + classement |
+| 🍕 La Fabbrica | Pizzaiolo : attrape les ingrédients, pas l'ananas ! | solo + classement |
+| 🍔 My Smash | Smash Tower : empile les steaks | solo + classement |
+| 🛒 Les Halles du Sud | Le Juste Prix | tous ensemble |
+| 🥤 HDS Cash & Carry | Course de chariots | tous ensemble |
+| ⭕ **Rond-point PDP** | | |
+| 🍗 Chicken Street | Puissance 4 | 1 contre 1 |
+| 🍟 Tasty Crousty | Attrape les tenders | solo + classement |
+| 📝 L'Ardoise | Le Pendu | coopératif |
+| 🍝 Il Gusto | Simon | solo + classement |
+| 🌯 Snack Mounir | Livraison express (course de scooter) | solo + classement |
+
+Une **mini-carte** (en haut à gauche, ou bouton 🗺️ sur mobile) aide à se repérer. **Maj** pour courir.
+
+## Logos des enseignes
+Dépose une image dans `public/logos/` nommée comme le bâtiment : `fabbrica.png`, `mysmash.png`, `halles.png`,
+`hds.png`, `bcaftan.png`… (PNG/JPG/WEBP). Elle remplace automatiquement l'enseigne. Voir `public/logos/LISEZMOI.md`.
 
 ## Mettre en ligne (gratuit) avec Render
 1. Mets ce dossier sur un dépôt GitHub.
@@ -48,14 +66,15 @@ Le site détecte automatiquement l'écran tactile :
 (Railway, Fly.io ou un VPS fonctionnent aussi : il faut juste Node.js ≥ 18 et les WebSockets.)
 
 ## Ajouter un nouveau jeu
-1. `server.js` → ajoute une entrée dans `GAMES` (logique : `init`, `enter`, `leave`, `action`, `view`).
+1. `games.js` → ajoute la logique serveur (`init`, `enter`, `leave`, `action`, `view`) ou un simple `leaderboard()` pour un jeu solo.
 2. `public/js/games/monjeu.js` → l'interface (`create(root, api)` qui renvoie `{ onState, onKey?, destroy? }`).
 3. `public/js/games/index.js` → ajoute-le à la liste.
-4. `public/js/city.js` → ajoute un bâtiment dans `BUILDINGS` (ou remplace celui « En construction »).
+4. `public/js/city.js` → ajoute un bâtiment dans `BUILDINGS` (position, couleurs, nom du jeu).
 
 ## Structure
 ```
-server.js                 Serveur Express + Socket.io (sessions, positions, chat, logique des jeux)
+server.js                 Serveur Express + Socket.io (sessions, positions, chat, gifles)
+games.js                  Logique serveur des mini-jeux
 public/index.html         Écrans : accueil, ville, chargement, jeu
 public/style.css
 public/js/main.js         Réseau, déplacements, physique des gifles, entrée/sortie des bâtiments
