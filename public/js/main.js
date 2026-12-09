@@ -6,6 +6,13 @@ import { esc } from './util.js';
 const $ = (s) => document.querySelector(s);
 const socket = io();
 
+/* ----------------------------- Mode tactile ----------------------------- */
+// Activé sur téléphone/tablette (ou avec ?touch=1), et dès qu'on touche l'écran.
+function setTouch(on) { document.body.classList.toggle('touch', on); }
+setTouch(matchMedia('(pointer: coarse)').matches || new URLSearchParams(location.search).has('touch'));
+window.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') setTouch(true); }, { capture: true });
+const isTouch = () => document.body.classList.contains('touch');
+
 // Réglages de la gifle
 const SLAP_COOLDOWN = 450;   // ms
 const KNOCK_SPEED = 560;     // vitesse horizontale de l'éjection (unités de carte / s)
@@ -19,6 +26,7 @@ const state = {
   me: null,               // mon joueur (ma position locale fait foi)
   players: new Map(),     // autres joueurs
   keys: new Set(),
+  joy: { x: 0, y: 0 },    // joystick tactile (-1..1)
   near: null,
   game: null,
   gameStates: {},
@@ -32,9 +40,12 @@ function show(screen) {
   state.screen = screen;
   document.querySelectorAll('.screen').forEach((el) => el.classList.toggle('active', el.id === screen));
   $('#chat').classList.toggle('hidden', screen === 'lobby');
+  $('#btn-chat').classList.toggle('hidden', screen === 'lobby');
   if (screen !== 'city') $('#door-prompt').classList.add('hidden');
+  $('#btn-enter').classList.add('hidden');
   state.near = null;
   state.keys.clear();
+  resetJoystick();
 }
 
 let toastTimer;
@@ -52,6 +63,7 @@ let audio;
 function slapSound(volume = 1) {
   try {
     audio ??= new AudioContext();
+    if (audio.state === 'suspended') audio.resume();
     const len = 0.18;
     const buf = audio.createBuffer(1, audio.sampleRate * len, audio.sampleRate);
     const data = buf.getChannelData(0);
@@ -74,7 +86,7 @@ function slapSound(volume = 1) {
 const params = new URLSearchParams(location.search);
 if (params.get('room')) $('#code').value = params.get('room').toUpperCase();
 $('#name').value = localStorage.getItem('vdj-name') || '';
-($('#name').value ? $('#code').value ? $('#btn-join') : $('#btn-create') : $('#name')).focus();
+if (!isTouch()) ($('#name').value ? $('#code').value ? $('#btn-join') : $('#btn-create') : $('#name')).focus();
 
 function getName() {
   const name = $('#name').value.trim();
@@ -137,6 +149,7 @@ function addPlayer(p) {
 
 function renderPlayers() {
   const all = [state.me, ...state.players.values()];
+  $('#players-title').textContent = `👥 En ville (${all.length})`;
   $('#players-list').innerHTML = all.map((p) => {
     const where = p.location === 'city' ? '' : (BUILDINGS.find((b) => b.id === p.location)?.icon || '🏠');
     return `<li><span class="dot" style="background:${p.color}"></span>${esc(p.name)}${p.id === state.me.id ? ' <span class="muted">(toi)</span>' : ''}`
@@ -191,6 +204,7 @@ socket.on('slap', ({ from, to, dx, dy, slaps }) => {
     me.vz = KNOCK_UP;
     me.h = Math.max(me.h, 0.06);
     city.shake(1.3);
+    navigator.vibrate?.([60, 40, 120]);
     city.pop(me, 'PAF !');
     slapSound(1);
     toast(`👋 ${attacker?.name ?? 'Quelqu’un'} t'a giflé·e !`);
@@ -217,6 +231,7 @@ function addChat(m) {
   }
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;
+  if (isTouch() && !document.body.classList.contains('chat-open') && !m.sys) $('#chat-dot').classList.remove('hidden');
 }
 socket.on('chat', addChat);
 $('#chat-input').addEventListener('keydown', (e) => {
@@ -230,6 +245,69 @@ $('#chat-input').addEventListener('keydown', (e) => {
     e.target.blur();
   }
 });
+
+/* ----------------------------- Contrôles tactiles ----------------------------- */
+
+const joyEl = $('#joystick');
+const knob = $('#joy-knob');
+let joyId = null;
+
+function moveJoy(e) {
+  const r = joyEl.getBoundingClientRect();
+  let dx = e.clientX - (r.left + r.width / 2);
+  let dy = e.clientY - (r.top + r.height / 2);
+  const max = r.width / 2 - 12;
+  const d = Math.hypot(dx, dy);
+  if (d > max) { dx *= max / d; dy *= max / d; }
+  knob.style.transform = `translate(${dx}px, ${dy}px)`;
+  let x = dx / max;
+  let y = dy / max;
+  if (Math.hypot(x, y) < 0.18) x = y = 0; // zone morte
+  state.joy = { x, y };
+}
+function resetJoystick() {
+  joyId = null;
+  state.joy = { x: 0, y: 0 };
+  knob.style.transform = '';
+}
+joyEl.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  joyId = e.pointerId;
+  joyEl.setPointerCapture(e.pointerId);
+  moveJoy(e);
+});
+joyEl.addEventListener('pointermove', (e) => { if (e.pointerId === joyId) moveJoy(e); });
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  joyEl.addEventListener(ev, (e) => { if (e.pointerId === joyId) resetJoystick(); });
+}
+
+$('#btn-slap').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (state.screen === 'city') trySlap();
+  navigator.vibrate?.(15);
+});
+const tapEnter = (e) => {
+  e.preventDefault();
+  if (state.screen === 'city' && state.near && state.me.h <= 0.05) enterBuilding(state.near);
+};
+$('#btn-enter').addEventListener('pointerdown', tapEnter);
+$('#door-prompt').addEventListener('click', tapEnter);
+
+$('#btn-chat').onclick = () => {
+  const open = document.body.classList.toggle('chat-open');
+  $('#chat-dot').classList.add('hidden');
+  if (open) setTimeout(() => $('#chat-log').scrollTop = 1e9);
+};
+$('#players-title').onclick = () => $('#players-panel').classList.toggle('open');
+
+if (document.documentElement.requestFullscreen) {
+  const fs = $('#btn-fullscreen');
+  fs.classList.remove('hidden');
+  fs.onclick = () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  };
+}
 
 /* ----------------------------- Clavier ----------------------------- */
 
@@ -326,7 +404,7 @@ socket.on('game:state', ({ game, state: s }) => {
 
 /* ----------------------------- Boucle de la ville ----------------------------- */
 
-const city = new City3D($('#canvas'));
+const city = new City3D($('#canvas'), { lowPower: isTouch() });
 window.__city = city; // pratique pour déboguer dans la console
 window.__state = state;
 let lastT = performance.now();
@@ -377,11 +455,13 @@ function update(dt) {
   let ix = 0;
   let iy = 0;
   for (const k of state.keys) { ix += MOVE_KEYS[k][0]; iy += MOVE_KEYS[k][1]; }
+  ix += state.joy.x;
+  iy -= state.joy.y; // vers le haut de l'écran = avancer
   const canWalk = !airborne && Math.hypot(me.vx, me.vy) < 150;
   me.moving = canWalk && !!(ix || iy);
   if (me.moving) {
     const len = Math.hypot(ix, iy);
-    ix /= len; iy /= len;
+    if (len > 1) { ix /= len; iy /= len; } // le joystick permet de marcher lentement
     const fwd = [-Math.sin(city.yaw), -Math.cos(city.yaw)];
     const right = [Math.cos(city.yaw), -Math.sin(city.yaw)];
     const mx = right[0] * ix + fwd[0] * iy;
@@ -416,11 +496,14 @@ function update(dt) {
     if (near) {
       prompt.innerHTML = near.closed
         ? `${near.icon} <b>${esc(near.name)}</b> — revenez bientôt !`
-        : `Appuie sur <kbd>Entrée</kbd> pour entrer dans <b>${near.icon} ${esc(near.name)}</b>`;
+        : isTouch()
+          ? `Touche 🚪 pour entrer dans <b>${near.icon} ${esc(near.name)}</b>`
+          : `Appuie sur <kbd>Entrée</kbd> pour entrer dans <b>${near.icon} ${esc(near.name)}</b>`;
       prompt.classList.remove('hidden');
     } else {
       prompt.classList.add('hidden');
     }
+    $('#btn-enter').classList.toggle('hidden', !near || !!near.closed);
   }
 }
 

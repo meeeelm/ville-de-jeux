@@ -8,15 +8,22 @@ export default {
     root.innerHTML = `
       <div class="snake-layout">
         <div class="game-box">
-          <div class="status" id="sn-status">Appuie sur Espace pour commencer</div>
+          <div class="status" id="sn-status"></div>
           <canvas id="snake-canvas" width="${N * SIZE}" height="${N * SIZE}"></canvas>
-          <div class="muted">Flèches / ZQSD pour diriger</div>
+          <div class="muted desktop-only">Flèches / ZQSD pour diriger</div>
+          <div class="dpad touch-only">
+            <button class="btn" data-d="up">▲</button><button class="btn" data-d="left">◀</button>
+            <button class="btn" data-d="down">▼</button><button class="btn" data-d="right">▶</button>
+          </div>
         </div>
         <div><h3>🏆 Meilleurs scores de la session</h3><ol class="scores" id="sn-scores"></ol></div>
       </div>`;
     const cv = root.querySelector('#snake-canvas');
     const ctx = cv.getContext('2d');
     const statusEl = root.querySelector('#sn-status');
+    const touch = () => document.body.classList.contains('touch');
+    const startMsg = () => (touch() ? 'Touche le jeu pour commencer' : 'Appuie sur Espace pour commencer');
+    statusEl.textContent = startMsg();
 
     let snake, dir, nextDirs, apple, score, running = false, timer = null;
 
@@ -46,7 +53,7 @@ export default {
       if (dead) {
         running = false;
         clearInterval(timer);
-        statusEl.textContent = `Perdu ! Score : ${score} — Espace pour rejouer`;
+        statusEl.textContent = `Perdu ! Score : ${score} — ${touch() ? 'touche pour rejouer' : 'Espace pour rejouer'}`;
         api.action('score', { score });
         draw();
         return;
@@ -88,6 +95,36 @@ export default {
       ArrowRight: { x: 1, y: 0 }, KeyD: { x: 1, y: 0 },
     };
 
+    function steer(d) {
+      if (!running) return;
+      const last = nextDirs[nextDirs.length - 1] || dir;
+      if (d.x === -last.x && d.y === -last.y) return; // pas de demi-tour
+      if (d.x === last.x && d.y === last.y) return;
+      if (nextDirs.length < 3) nextDirs.push(d);
+    }
+
+    // tactile : boutons fléchés + glisser le doigt sur le jeu
+    const PAD = { up: DIRS.ArrowUp, down: DIRS.ArrowDown, left: DIRS.ArrowLeft, right: DIRS.ArrowRight };
+    root.querySelectorAll('.dpad [data-d]').forEach((b) => b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (!running) start();
+      else steer(PAD[b.dataset.d]);
+    }));
+    let swipe = null;
+    cv.addEventListener('pointerdown', (e) => {
+      swipe = { x: e.clientX, y: e.clientY };
+      if (!running) { start(); swipe = null; }
+    });
+    cv.addEventListener('pointermove', (e) => {
+      if (!swipe) return;
+      const dx = e.clientX - swipe.x;
+      const dy = e.clientY - swipe.y;
+      if (Math.hypot(dx, dy) < 24) return;
+      steer(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? PAD.right : PAD.left) : (dy > 0 ? PAD.down : PAD.up));
+      swipe = { x: e.clientX, y: e.clientY };
+    });
+    cv.addEventListener('pointerup', () => { swipe = null; });
+
     return {
       onKey(e) {
         if (e.code === 'Space') {
@@ -96,12 +133,9 @@ export default {
           return;
         }
         const d = DIRS[e.code];
-        if (!d || !running) return;
+        if (!d) return;
         e.preventDefault();
-        const last = nextDirs[nextDirs.length - 1] || dir;
-        if (d.x === -last.x && d.y === -last.y) return; // pas de demi-tour
-        if (d.x === last.x && d.y === last.y) return;
-        if (nextDirs.length < 3) nextDirs.push(d);
+        steer(d);
       },
       onState(s) {
         root.querySelector('#sn-scores').innerHTML = s.scores.length

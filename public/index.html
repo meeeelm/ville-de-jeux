@@ -2,7 +2,14 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#1b1f33">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
   <title>Ville de Jeux</title>
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -31,14 +38,20 @@
     <canvas id="canvas"></canvas>
     <div id="hud-top">
       <div class="pill">Session <b id="room-code"></b></div>
-      <button id="btn-invite" class="btn small">🔗 Copier le lien d'invitation</button>
+      <button id="btn-invite" class="btn small">🔗 <span class="desktop-only">Copier le lien d'invitation</span><span class="touch-only">Inviter</span></button>
+      <button id="btn-fullscreen" class="btn small touch-only hidden" aria-label="Plein écran">⛶</button>
     </div>
     <div id="players-panel" class="panel">
-      <h3>En ville</h3>
+      <h3 id="players-title">En ville</h3>
       <ul id="players-list"></ul>
     </div>
     <div id="door-prompt" class="hidden"></div>
-    <div id="help"><b>Flèches / ZQSD</b> bouger · <b>Espace / F</b> gifler 👋 · <b>Clic-glisser</b> tourner la caméra · <b>Molette</b> zoom · <b>Entrée</b> devant une porte</div>
+    <div id="touch-controls" class="touch-only">
+      <div id="joystick"><div id="joy-knob"></div></div>
+      <button id="btn-enter" class="touch-btn hidden">🚪<span>Entrer</span></button>
+      <button id="btn-slap" class="touch-btn">👋<span>Gifle</span></button>
+    </div>
+    <div id="help" class="desktop-only"><b>Flèches / ZQSD</b> bouger · <b>Espace / F</b> gifler 👋 · <b>Clic-glisser</b> tourner la caméra · <b>Molette</b> zoom · <b>Entrée</b> devant une porte</div>
   </section>
 
   <!-- Chargement -->
@@ -54,7 +67,7 @@
   <!-- Jeu -->
   <section id="game" class="screen">
     <header id="game-header">
-      <button id="btn-leave" class="btn small">⬅ Sortir <kbd>Échap</kbd></button>
+      <button id="btn-leave" class="btn small">⬅ Sortir <kbd class="desktop-only">Échap</kbd></button>
       <h2 id="game-title"></h2>
       <div id="game-present"></div>
     </header>
@@ -62,6 +75,7 @@
   </section>
 
   <!-- Chat (visible dans toute la session) -->
+  <button id="btn-chat" class="btn small touch-only hidden" aria-label="Chat">💬<i id="chat-dot" class="hidden"></i></button>
   <div id="chat" class="panel hidden">
     <div id="chat-log"></div>
     <input id="chat-input" placeholder="Écrire un message… (T)" maxlength="200" autocomplete="off">

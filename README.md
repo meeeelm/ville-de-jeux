@@ -21,6 +21,15 @@ Puis ouvre http://localhost:3000 (ouvre un 2ᵉ onglet pour simuler un ami).
 - **Échap** pour ressortir (tu réapparais devant la porte).
 - **T** pour écrire dans le chat.
 
+### Sur téléphone / tablette
+Le site détecte automatiquement l'écran tactile :
+- **Joystick** en bas à gauche pour se déplacer (pousser un peu = marcher lentement).
+- Bouton **👋 Gifle** en bas à droite, bouton **🚪 Entrer** qui apparaît devant une porte.
+- **Glisser un doigt** sur l'écran pour tourner la caméra, **pincer** pour zoomer.
+- **💬** pour ouvrir le chat (un point rouge signale les nouveaux messages), **⛶** pour le plein écran.
+- Dans Snake : flèches à l'écran ou glisser le doigt sur le jeu.
+- Astuce : « Ajouter à l'écran d'accueil » depuis le navigateur → le jeu s'ouvre en plein écran comme une appli.
+
 ## Les bâtiments
 | Bâtiment | Jeu |
 |---|---|

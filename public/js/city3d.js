@@ -155,10 +155,10 @@ class Avatar {
 /* ----------------------------- Ville ----------------------------- */
 
 export class City3D {
-  constructor(canvas) {
+  constructor(canvas, { lowPower = false } = {}) {
     this.canvas = canvas;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !lowPower, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowPower ? 1.5 : 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -172,6 +172,7 @@ export class City3D {
     this.pitch = 0.75; // inclinaison
     this.dist = 13;    // distance souhaitée (molette)
     this.curDist = 13; // distance réelle (raccourcie si un mur gêne)
+    this.curPitch = 0.75; // inclinaison réelle (la caméra monte au-dessus des toits si besoin)
     this.shakeT = 0;
     this.camTarget = new THREE.Vector3();
 
@@ -179,7 +180,7 @@ export class City3D {
     const sun = new THREE.DirectionalLight('#fff2dc', 2.4);
     sun.position.set(18, 35, 22);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(lowPower ? 1024 : 2048, lowPower ? 1024 : 2048);
     Object.assign(sun.shadow.camera, { left: -38, right: 38, top: 30, bottom: -30, near: 1, far: 100 });
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.03;
@@ -362,7 +363,7 @@ export class City3D {
     add(new THREE.PlaneGeometry(sw, sw / aspect), signMat, 0, 4.2, fz + doorSide * 0.06, doorSide > 0 ? 0 : Math.PI).castShadow = false;
 
     this.scene.add(g);
-    const box = new THREE.Box3(new THREE.Vector3(cx - W / 2, 0, cz - D / 2), new THREE.Vector3(cx + W / 2, H + 3, cz + D / 2));
+    const box = new THREE.Box3(new THREE.Vector3(cx - W / 2, 0, cz - D / 2), new THREE.Vector3(cx + W / 2, H + 3.4, cz + D / 2));
     return { def: b, group: g, mats, doorMat, box, H, badge: null, count: 0, opacity: 1 };
   }
 
@@ -380,18 +381,37 @@ export class City3D {
   /* ---------- caméra ---------- */
 
   bindInput() {
-    let drag = null;
+    // 1 doigt / souris : tourner la caméra — 2 doigts : pincer pour zoomer
+    const pts = new Map();
+    let pinch = null;
+    const spread = () => {
+      const [a, b] = [...pts.values()];
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    };
     this.canvas.addEventListener('pointerdown', (e) => {
-      drag = { x: e.clientX, y: e.clientY };
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       this.canvas.setPointerCapture(e.pointerId);
+      pinch = pts.size === 2 ? spread() : null;
     });
     this.canvas.addEventListener('pointermove', (e) => {
-      if (!drag) return;
-      this.yaw -= (e.clientX - drag.x) * 0.006;
-      this.pitch = Math.max(0.15, Math.min(1.35, this.pitch + (e.clientY - drag.y) * 0.004));
-      drag = { x: e.clientX, y: e.clientY };
+      const prev = pts.get(e.pointerId);
+      if (!prev) return;
+      const cur = { x: e.clientX, y: e.clientY };
+      pts.set(e.pointerId, cur);
+      if (pts.size === 1) {
+        const k = e.pointerType === 'touch' ? 0.009 : 0.006;
+        this.yaw -= (cur.x - prev.x) * k;
+        this.pitch = Math.max(0.15, Math.min(1.35, this.pitch + (cur.y - prev.y) * k * 0.7));
+      } else if (pts.size === 2 && pinch) {
+        const d = spread();
+        this.dist = Math.max(5, Math.min(26, this.dist * pinch / d));
+        pinch = d;
+      }
     });
-    const end = () => { drag = null; };
+    const end = (e) => {
+      pts.delete(e.pointerId);
+      pinch = pts.size === 2 ? spread() : null;
+    };
     this.canvas.addEventListener('pointerup', end);
     this.canvas.addEventListener('pointercancel', end);
     this.canvas.addEventListener('wheel', (e) => {
@@ -459,6 +479,7 @@ export class City3D {
     if (size.x !== w || size.y !== h) {
       this.renderer.setSize(w, h, false);
       this.camera.aspect = w / h;
+      this.camera.fov = w < h ? 72 : 55; // vue plus large en mode portrait
       this.camera.updateProjectionMatrix();
     }
 
@@ -492,21 +513,34 @@ export class City3D {
     // caméra qui suit le joueur
     const target = new THREE.Vector3(toX(me.x), 1.2 + Math.min(me.h, 3) * 0.5, toZ(me.y));
     this.camTarget.lerp(target, 1 - Math.exp(-dt * 10));
-    const offDir = new THREE.Vector3(
-      Math.sin(this.yaw) * Math.cos(this.pitch),
-      Math.sin(this.pitch),
-      Math.cos(this.yaw) * Math.cos(this.pitch),
+    // Si un bâtiment cache le joueur, la caméra monte au-dessus des toits ;
+    // en dernier recours elle se rapproche.
+    const dirFor = (pitch) => new THREE.Vector3(
+      Math.sin(this.yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+      Math.cos(this.yaw) * Math.cos(pitch),
     );
-    // la caméra se rapproche au lieu de traverser les bâtiments
-    let want = this.dist;
-    const back = new THREE.Ray(this.camTarget, offDir);
     const p = new THREE.Vector3();
-    for (const bd of this.buildings) {
-      if (back.intersectBox(bd.box, p)) want = Math.min(want, p.distanceTo(this.camTarget) - 0.5);
+    const freeDist = (pitch) => {
+      const ray = new THREE.Ray(this.camTarget, dirFor(pitch));
+      let d = Infinity;
+      for (const bd of this.buildings) {
+        if (ray.intersectBox(bd.box, p)) d = Math.min(d, p.distanceTo(this.camTarget));
+      }
+      return d;
+    };
+    let wantPitch = 1.45;
+    let wantDist = this.dist;
+    for (let pt = this.pitch; pt <= 1.45; pt += 0.05) {
+      if (freeDist(pt) >= this.dist) { wantPitch = pt; break; }
     }
-    want = Math.max(2.5, want);
-    this.curDist = want < this.curDist ? want : this.curDist + (want - this.curDist) * (1 - Math.exp(-dt * 3));
-    this.camera.position.copy(this.camTarget).addScaledVector(offDir, this.curDist);
+    if (wantPitch === 1.45) wantDist = Math.max(2.5, Math.min(this.dist, freeDist(1.45) - 0.5));
+    const kk = 1 - Math.exp(-dt * 5);
+    this.curPitch += (wantPitch - this.curPitch) * kk;
+    this.curDist = wantDist < this.curDist ? wantDist : this.curDist + (wantDist - this.curDist) * kk;
+    // sécurité : jamais à l'intérieur d'un mur
+    this.curDist = Math.min(this.curDist, Math.max(2.5, freeDist(this.curPitch) - 0.5));
+    this.camera.position.copy(this.camTarget).addScaledVector(dirFor(this.curPitch), this.curDist);
     if (this.shakeT > 0) {
       this.shakeT -= dt;
       const k = this.shakeT * 1.2;

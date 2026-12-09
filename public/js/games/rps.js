@@ -43,7 +43,7 @@ export default {
         if (s.duo.length < 2) status = "En attente d'un adversaire… invite un ami à entrer !";
         else if (!inDuo) status = `${lastTxt}Tu es dans la file d'attente 👀`;
         else if (inDuo.picked) status = `${lastTxt}Choix fait ! En attente de l'adversaire…`;
-        else status = `${lastTxt}Choisis ! (touches 1, 2, 3)`;
+        else status = `${lastTxt}Choisis !${document.body.classList.contains('touch') ? '' : ' (touches 1, 2, 3)'}`;
         root.querySelector('#rps-status').innerHTML = status;
 
         const canPick = s.duo.length === 2 && inDuo && !inDuo.picked;

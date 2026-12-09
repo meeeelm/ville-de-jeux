@@ -36,7 +36,7 @@ export default {
         zone.className = `reflex-zone ${s.phase}`;
         const iFalse = s.falseStarts.some((p) => p.id === api.me.id);
         let html;
-        if (s.phase === 'idle') html = 'Prêt ?<small>Lance une manche (ou Espace). Tout le monde dans le bâtiment joue !</small>';
+        if (s.phase === 'idle') html = `Prêt ?<small>Lance une manche${document.body.classList.contains('touch') ? '' : ' (ou Espace)'}. Tout le monde dans le bâtiment joue !</small>`;
         else if (s.phase === 'wait') html = iFalse ? '😬 Trop tôt !<small>Tu es éliminé·e pour cette manche</small>' : 'Attends le vert…';
         else if (s.phase === 'go') html = iFalse ? '😬 Trop tôt !' : 'CLIQUE !';
         else if (s.winner) {
