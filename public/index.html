@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ville de Jeux</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+  <!-- Accueil -->
+  <section id="lobby" class="screen active">
+    <div class="card lobby-card">
+      <h1>🏙️ Ville de Jeux</h1>
+      <p class="sub">Crée une session, invite tes amis et promène-toi en ville.<br>Chaque bâtiment est un jeu !</p>
+      <label class="field">Ton pseudo
+        <input id="name" maxlength="16" placeholder="Ex : Léa" autocomplete="off">
+      </label>
+      <button id="btn-create" class="btn primary big">Créer une session</button>
+      <div class="sep"><span>ou rejoindre des amis</span></div>
+      <div class="row">
+        <input id="code" maxlength="5" placeholder="CODE" autocomplete="off">
+        <button id="btn-join" class="btn">Rejoindre</button>
+      </div>
+      <p id="lobby-error" class="error"></p>
+    </div>
+  </section>
+
+  <!-- Ville -->
+  <section id="city" class="screen">
+    <canvas id="canvas"></canvas>
+    <div id="hud-top">
+      <div class="pill">Session <b id="room-code"></b></div>
+      <button id="btn-invite" class="btn small">🔗 Copier le lien d'invitation</button>
+    </div>
+    <div id="players-panel" class="panel">
+      <h3>En ville</h3>
+      <ul id="players-list"></ul>
+    </div>
+    <div id="door-prompt" class="hidden"></div>
+    <div id="help">Déplace-toi avec les <b>flèches</b> ou <b>ZQSD / WASD</b> · Devant une porte, appuie sur <b>Entrée</b></div>
+  </section>
+
+  <!-- Chargement -->
+  <section id="loading" class="screen">
+    <div class="card loading-card">
+      <div id="loading-icon" class="loading-icon"></div>
+      <h2 id="loading-title"></h2>
+      <div class="bar"><div id="loading-bar"></div></div>
+      <p id="loading-tip" class="sub"></p>
+    </div>
+  </section>
+
+  <!-- Jeu -->
+  <section id="game" class="screen">
+    <header id="game-header">
+      <button id="btn-leave" class="btn small">⬅ Sortir <kbd>Échap</kbd></button>
+      <h2 id="game-title"></h2>
+      <div id="game-present"></div>
+    </header>
+    <main id="game-root"></main>
+  </section>
+
+  <!-- Chat (visible dans toute la session) -->
+  <div id="chat" class="panel hidden">
+    <div id="chat-log"></div>
+    <input id="chat-input" placeholder="Écrire un message… (T)" maxlength="200" autocomplete="off">
+  </div>
+
+  <div id="toast"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
