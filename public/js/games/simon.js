@@ -1,5 +1,6 @@
-// Il Gusto : Simon — répète la séquence
+// Il Gusto : Simon 3D — répète la séquence
 import { soloShell, scoreList, beep } from '../util.js';
+import { stage, cyl, sprite, THREE } from './kit3d.js';
 
 const PADS = [
   { e: '🍅', c: '#e63946', f: 330 },
@@ -12,11 +13,36 @@ export default {
   create(root, api) {
     const board = soloShell(root, `
       <div class="status" id="sm-status">Mémorise la séquence puis répète-la</div>
-      <div class="simon" id="sm-pads">${PADS.map((p, i) => `<button class="pad" data-i="${i}" style="--c:${p.c}">${p.e}</button>`).join('')}</div>
+      <div id="sm-3d"></div>
       <button class="btn primary" id="sm-start">▶️ Jouer</button>`);
-    const pads = [...root.querySelectorAll('.pad')];
     const status = root.querySelector('#sm-status');
     const startBtn = root.querySelector('#sm-start');
+    const g = stage(root.querySelector('#sm-3d'), { w: 400, h: 400, bg: '#1d2b1f', cam: [0, 8.2, 5.6], look: [0, 0, 0.3] });
+    const base = cyl(3.4, 3.6, 0.5, '#2b2d42', 48);
+    base.position.y = -0.3;
+    g.scene.add(base);
+    const center = cyl(1, 1, 0.5, '#111', 32);
+    center.position.y = 0.2;
+    g.scene.add(center);
+    const pads = PADS.map((p, i) => {
+      const geo = new THREE.CylinderGeometry(3, 3, 0.4, 32, 1, false, i * Math.PI / 2 + 0.06, Math.PI / 2 - 0.12);
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: p.c, roughness: 0.4, emissive: p.c, emissiveIntensity: 0 }));
+      m.castShadow = m.receiveShadow = true;
+      m.userData.pick = i;
+      const a = i * Math.PI / 2 + Math.PI / 4;
+      const icon = sprite(p.e, 0.9);
+      icon.position.set(Math.sin(a) * 2, 0.75, Math.cos(a) * 2);
+      m.add(icon);
+      g.scene.add(m);
+      return { m, lit: 0 };
+    });
+    g.onFrame((dt) => pads.forEach((p) => {
+      p.lit -= dt;
+      const on = p.lit > 0;
+      p.m.material.emissiveIntensity = on ? 0.9 : 0;
+      p.m.position.y += ((on ? -0.12 : 0) - p.m.position.y) * Math.min(1, dt * 20);
+    }));
+
     let seq = [];
     let pos = 0;
     let listening = false;
@@ -24,9 +50,8 @@ export default {
     const later = (fn, ms) => timers.push(setTimeout(fn, ms));
 
     function flash(i, ms = 350) {
-      pads[i].classList.add('lit');
+      pads[i].lit = ms / 1000;
       beep(PADS[i].f, ms / 1000, 'triangle', 0.2);
-      later(() => pads[i].classList.remove('lit'), ms);
     }
     function play() {
       listening = false;
@@ -62,7 +87,7 @@ export default {
         later(play, 500);
       }
     }
-    pads.forEach((p) => p.addEventListener('pointerdown', (e) => { e.preventDefault(); press(+p.dataset.i); }));
+    g.onPick(() => pads.map((p) => p.m), (o) => { if (o) press(o.userData.pick); });
     startBtn.onclick = start;
     return {
       onKey(e) {
@@ -70,7 +95,7 @@ export default {
         if (n >= 0) press(n);
       },
       onState(s) { board.innerHTML = scoreList(s.scores); },
-      destroy() { timers.forEach(clearTimeout); },
+      destroy() { timers.forEach(clearTimeout); g.destroy(); },
     };
   },
 };

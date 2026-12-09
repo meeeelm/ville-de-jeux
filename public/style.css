@@ -326,3 +326,8 @@ body.touch:not(.map-open) #minimap { display: none; }
 .pad { width: var(--s); height: var(--s); border: 0; border-radius: 24px; font-size: calc(var(--s) * .4); cursor: pointer; touch-action: none;
   background: color-mix(in srgb, var(--c) 45%, #1b1f33); transition: filter .1s, transform .1s; }
 .pad.lit { background: var(--c); filter: brightness(1.3); transform: scale(1.05); box-shadow: 0 0 30px var(--c); }
+
+/* Mini-jeux 3D */
+.game-canvas.g3d { display: block; height: auto; cursor: pointer; }
+.reflex-text { font-size: 1.6rem; font-weight: 800; text-align: center; }
+.reflex-text small { display: block; font-size: .95rem; font-weight: 400; opacity: .8; margin-top: 4px; }

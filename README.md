@@ -1,6 +1,6 @@
 # 🏙️ Ville de Jeux
 
-Jeu multijoueur en ligne en **3D** (Three.js) : crée une session, invite tes amis avec un lien,
+Jeu multijoueur en ligne en **3D** (Three.js), mini-jeux compris : crée une session, invite tes amis avec un lien,
 promène-toi dans la ville et entre dans les bâtiments. **Chaque bâtiment = un jeu.**
 
 ## Lancer en local
