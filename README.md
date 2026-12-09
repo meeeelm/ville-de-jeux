@@ -1,6 +1,6 @@
 # 🏙️ Ville de Jeux
 
-Jeu multijoueur en ligne : crée une session, invite tes amis avec un lien,
+Jeu multijoueur en ligne en **3D** (Three.js) : crée une session, invite tes amis avec un lien,
 promène-toi dans la ville et entre dans les bâtiments. **Chaque bâtiment = un jeu.**
 
 ## Lancer en local
@@ -14,7 +14,9 @@ Puis ouvre http://localhost:3000 (ouvre un 2ᵉ onglet pour simuler un ami).
 ## Comment jouer
 - **Créer une session** → tu obtiens un code (ex. `KSYN2`) et un bouton **Copier le lien d'invitation**.
 - Tes amis ouvrent le lien (ou tapent le code) pour te rejoindre.
-- Déplacement : **flèches** ou **ZQSD / WASD**.
+- Déplacement : **flèches** ou **ZQSD / WASD** (relatif à la caméra).
+- Caméra : **clic-glisser** pour tourner, **molette** pour zoomer.
+- **Espace** ou **F** : mettre une **gifle** 👋 au joueur devant toi → il s'envole loin en faisant des roulades !
 - Va **devant une porte** → appuie sur **Entrée** → écran de chargement → le jeu se lance.
 - **Échap** pour ressortir (tu réapparais devant la porte).
 - **T** pour écrire dans le chat.
@@ -47,7 +49,8 @@ Puis ouvre http://localhost:3000 (ouvre un 2ᵉ onglet pour simuler un ami).
 server.js                 Serveur Express + Socket.io (sessions, positions, chat, logique des jeux)
 public/index.html         Écrans : accueil, ville, chargement, jeu
 public/style.css
-public/js/main.js         Réseau, déplacements, entrée/sortie des bâtiments
-public/js/city.js         Carte, collisions, dessin de la ville
+public/js/main.js         Réseau, déplacements, physique des gifles, entrée/sortie des bâtiments
+public/js/city.js         Carte (bâtiments, portes) et collisions
+public/js/city3d.js       Rendu 3D : ville, personnages, gifles, caméra
 public/js/games/*.js      Les mini-jeux
 ```

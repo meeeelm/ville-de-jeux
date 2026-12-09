@@ -1,20 +1,29 @@
-import { WORLD, BUILDINGS, buildingAtDoor, doorSpot, collides, drawCity } from './city.js';
+import { BUILDINGS, buildingAtDoor, doorSpot, collides } from './city.js';
+import { City3D } from './city3d.js';
 import { GAMES } from './games/index.js';
 import { esc } from './util.js';
 
 const $ = (s) => document.querySelector(s);
 const socket = io();
 
+// Réglages de la gifle
+const SLAP_COOLDOWN = 450;   // ms
+const KNOCK_SPEED = 560;     // vitesse horizontale de l'éjection (unités de carte / s)
+const KNOCK_UP = 9.5;        // vitesse verticale (m/s)
+const GRAVITY = 24;          // m/s²
+const WALK_SPEED = 230;      // unités de carte / s
+
 const state = {
   screen: 'lobby',
   code: null,
-  me: null,               // mon joueur (position locale faisant foi)
-  players: new Map(),     // autres joueurs : {id,name,color,x,y,tx,ty,dir,location,moving}
+  me: null,               // mon joueur (ma position locale fait foi)
+  players: new Map(),     // autres joueurs
   keys: new Set(),
-  near: null,             // bâtiment devant lequel je suis
-  game: null,             // { id, instance }
-  gameStates: {},         // dernier état reçu par jeu
-  lastSent: { x: 0, y: 0, t: 0 },
+  near: null,
+  game: null,
+  gameStates: {},
+  lastSent: { x: 0, y: 0, h: 0, rot: 0, t: 0 },
+  lastSlap: 0,
 };
 
 /* ----------------------------- Écrans ----------------------------- */
@@ -35,6 +44,29 @@ function toast(msg) {
   t.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+/* ----------------------------- Son ----------------------------- */
+
+let audio;
+function slapSound(volume = 1) {
+  try {
+    audio ??= new AudioContext();
+    const len = 0.18;
+    const buf = audio.createBuffer(1, audio.sampleRate * len, audio.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (audio.sampleRate * 0.025));
+    const src = audio.createBufferSource();
+    src.buffer = buf;
+    const filter = audio.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1800;
+    filter.Q.value = 0.7;
+    const gain = audio.createGain();
+    gain.gain.value = 1.6 * volume;
+    src.connect(filter).connect(gain).connect(audio.destination);
+    src.start();
+  } catch { /* pas de son, tant pis */ }
 }
 
 /* ----------------------------- Accueil ----------------------------- */
@@ -61,7 +93,7 @@ function onJoined(res) {
     return;
   }
   state.code = res.code;
-  state.me = { ...res.you, moving: false };
+  state.me = { ...res.you, vx: 0, vy: 0, vz: 0, moving: false };
   for (const p of res.players) if (p.id !== res.you.id) addPlayer(p);
   $('#room-code').textContent = res.code;
   history.replaceState(null, '', `?room=${res.code}`);
@@ -100,30 +132,31 @@ $('#btn-invite').onclick = async () => {
 /* ----------------------------- Joueurs ----------------------------- */
 
 function addPlayer(p) {
-  state.players.set(p.id, { ...p, tx: p.x, ty: p.y, moving: false });
+  state.players.set(p.id, { ...p, tx: p.x, ty: p.y, th: p.h || 0, trot: p.rot || 0, moving: false });
 }
 
 function renderPlayers() {
   const all = [state.me, ...state.players.values()];
   $('#players-list').innerHTML = all.map((p) => {
     const where = p.location === 'city' ? '' : (BUILDINGS.find((b) => b.id === p.location)?.icon || '🏠');
-    return `<li><span class="dot" style="background:${p.color}"></span>${esc(p.name)}${p.id === state.me.id ? ' <span class="muted">(toi)</span>' : ''}<span class="where">${where}</span></li>`;
+    return `<li><span class="dot" style="background:${p.color}"></span>${esc(p.name)}${p.id === state.me.id ? ' <span class="muted">(toi)</span>' : ''}`
+      + `<span class="where">${where} ${p.slaps ? `👋${p.slaps}` : ''}</span></li>`;
   }).join('');
 }
 
 socket.on('player:joined', (p) => { addPlayer(p); renderPlayers(); });
 socket.on('player:left', (id) => { state.players.delete(id); renderPlayers(); });
-socket.on('player:moved', ({ id, x, y, dir }) => {
+socket.on('player:moved', ({ id, x, y, h, rot }) => {
   const p = state.players.get(id);
   if (!p) return;
-  p.tx = x; p.ty = y; p.dir = dir;
+  p.tx = x; p.ty = y; p.th = h; p.trot = rot;
   p.lastMove = performance.now();
 });
 socket.on('player:location', ({ id, location, x, y }) => {
   const p = id === state.me?.id ? state.me : state.players.get(id);
   if (!p) return;
   p.location = location;
-  if (x !== undefined && p !== state.me) { p.x = p.tx = x; p.y = p.ty = y; }
+  if (x !== undefined && p !== state.me) { p.x = p.tx = x; p.y = p.ty = y; p.h = p.th = 0; }
   renderPlayers();
 });
 
@@ -131,6 +164,44 @@ socket.on('disconnect', () => {
   if (state.screen === 'lobby') return;
   toast('Connexion perdue… rechargement');
   setTimeout(() => location.reload(), 1500);
+});
+
+/* ----------------------------- Gifles ----------------------------- */
+
+function trySlap() {
+  const now = performance.now();
+  if (now - state.lastSlap < SLAP_COOLDOWN || state.me.h > 0.05) return;
+  state.lastSlap = now;
+  city.avatar(state.me.id)?.slap();
+  socket.emit('slap');
+}
+
+socket.on('slap', ({ from, to, dx, dy, slaps }) => {
+  if (from !== state.me?.id) city.avatar(from)?.slap();
+  if (!to) return;
+  const attacker = from === state.me.id ? state.me : state.players.get(from);
+  if (attacker) attacker.slaps = slaps;
+  renderPlayers();
+
+  if (to === state.me.id) {
+    // c'est moi qui prends la gifle → je m'envole !
+    const me = state.me;
+    me.vx = dx * KNOCK_SPEED;
+    me.vy = dy * KNOCK_SPEED;
+    me.vz = KNOCK_UP;
+    me.h = Math.max(me.h, 0.06);
+    city.shake(1.3);
+    city.pop(me, 'PAF !');
+    slapSound(1);
+    toast(`👋 ${attacker?.name ?? 'Quelqu’un'} t'a giflé·e !`);
+  } else {
+    const victim = state.players.get(to);
+    if (!victim) return;
+    city.pop(victim, 'PAF !');
+    const d = Math.hypot(victim.x - state.me.x, victim.y - state.me.y);
+    slapSound(Math.max(0.15, 1 - d / 700));
+    if (from === state.me.id) city.shake(0.4);
+  }
 });
 
 /* ----------------------------- Chat ----------------------------- */
@@ -162,16 +233,18 @@ $('#chat-input').addEventListener('keydown', (e) => {
 
 /* ----------------------------- Clavier ----------------------------- */
 
+// [droite, avant] relatifs à la caméra
 const MOVE_KEYS = {
-  ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
-  KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0], // = ZQSD sur clavier AZERTY
+  ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
+  KeyW: [0, 1], KeyS: [0, -1], KeyA: [-1, 0], KeyD: [1, 0], // = ZQSD sur clavier AZERTY
 };
 
 window.addEventListener('keydown', (e) => {
   if (document.activeElement?.tagName === 'INPUT') return;
   if (state.screen === 'city') {
     if (MOVE_KEYS[e.code]) { state.keys.add(e.code); e.preventDefault(); }
-    else if (e.key === 'Enter' && state.near) { e.preventDefault(); enterBuilding(state.near); }
+    else if (e.code === 'Space' || e.code === 'KeyF') { e.preventDefault(); if (!e.repeat) trySlap(); }
+    else if (e.key === 'Enter' && state.near && state.me.h <= 0.05) { e.preventDefault(); enterBuilding(state.near); }
     else if (e.key === 't' || e.key === 'T') { e.preventDefault(); $('#chat-input').focus(); }
   } else if (state.screen === 'game') {
     if (e.key === 'Escape') { e.preventDefault(); leaveBuilding(); return; }
@@ -231,9 +304,9 @@ function leaveBuilding() {
   state.game = null;
   $('#game-root').innerHTML = '';
   const spot = doorSpot(b);
-  state.me.x = spot.x;
-  state.me.y = spot.y;
-  state.me.location = 'city';
+  Object.assign(state.me, { x: spot.x, y: spot.y, h: 0, vx: 0, vy: 0, vz: 0, location: 'city' });
+  state.me.rot = b.door === 'bottom' ? 0 : Math.PI; // on ressort dos à la porte
+  city.yaw = b.door === 'bottom' ? 0 : Math.PI;
   socket.emit('building:leave', spot);
   show('city');
 }
@@ -253,57 +326,90 @@ socket.on('game:state', ({ game, state: s }) => {
 
 /* ----------------------------- Boucle de la ville ----------------------------- */
 
-const canvas = $('#canvas');
-const ctx = canvas.getContext('2d');
+const city = new City3D($('#canvas'));
+window.__city = city; // pratique pour déboguer dans la console
+window.__state = state;
 let lastT = performance.now();
 
-function view() {
-  const dpr = window.devicePixelRatio || 1;
-  const cw = canvas.clientWidth * dpr;
-  const ch = canvas.clientHeight * dpr;
-  if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
-  // zoom : on veut voir environ 900 px de large de la ville (ou toute la ville si l'écran est grand)
-  const scale = Math.max(cw / WORLD.w, Math.min(cw / 900, ch / 600));
-  const vw = cw / scale;
-  const vh = ch / scale;
-  const clamp = (v, size, world) => (size >= world ? (world - size) / 2 : Math.max(0, Math.min(world - size, v)));
-  return {
-    cw, ch, scale, ox: 0, oy: 0,
-    camX: clamp(state.me.x - vw / 2, vw, WORLD.w),
-    camY: clamp(state.me.y - vh / 2, vh, WORLD.h),
-  };
+const angleLerp = (a, b, k) => {
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return a + d * k;
+};
+
+function moveWithBounce(me, dx, dy, bounce) {
+  const nx = me.x + dx;
+  if (!collides(nx, me.y)) me.x = nx;
+  else if (bounce) me.vx = -me.vx * 0.55;
+  const ny = me.y + dy;
+  if (!collides(me.x, ny)) me.y = ny;
+  else if (bounce) me.vy = -me.vy * 0.55;
 }
 
 function update(dt) {
   const me = state.me;
-  let dx = 0;
-  let dy = 0;
-  for (const k of state.keys) { dx += MOVE_KEYS[k][0]; dy += MOVE_KEYS[k][1]; }
-  me.moving = !!(dx || dy);
-  if (me.moving) {
-    const len = Math.hypot(dx, dy);
-    const speed = 230 * dt;
-    const nx = me.x + (dx / len) * speed;
-    const ny = me.y + (dy / len) * speed;
-    if (!collides(nx, me.y)) me.x = nx;
-    if (!collides(me.x, ny)) me.y = ny;
-    if (dx) me.dir = Math.sign(dx);
+  const airborne = me.h > 0 || me.vz > 0;
+
+  if (airborne) {
+    // en vol : pas de contrôle, on suit la trajectoire
+    me.vz -= GRAVITY * dt;
+    me.h += me.vz * dt;
+    if (me.h <= 0) {
+      me.h = 0;
+      me.vz = 0;
+      city.shake(0.3);
+    }
   }
+  const sliding = Math.hypot(me.vx, me.vy) > 5;
+  if (airborne || sliding) {
+    moveWithBounce(me, me.vx * dt, me.vy * dt, true);
+    if (!airborne) {
+      const f = Math.exp(-dt * 5); // frottement au sol
+      me.vx *= f;
+      me.vy *= f;
+    }
+  } else {
+    me.vx = me.vy = 0;
+  }
+
+  // déplacement au clavier, relatif à la caméra
+  let ix = 0;
+  let iy = 0;
+  for (const k of state.keys) { ix += MOVE_KEYS[k][0]; iy += MOVE_KEYS[k][1]; }
+  const canWalk = !airborne && Math.hypot(me.vx, me.vy) < 150;
+  me.moving = canWalk && !!(ix || iy);
+  if (me.moving) {
+    const len = Math.hypot(ix, iy);
+    ix /= len; iy /= len;
+    const fwd = [-Math.sin(city.yaw), -Math.cos(city.yaw)];
+    const right = [Math.cos(city.yaw), -Math.sin(city.yaw)];
+    const mx = right[0] * ix + fwd[0] * iy;
+    const my = right[1] * ix + fwd[1] * iy;
+    moveWithBounce(me, mx * WALK_SPEED * dt, my * WALK_SPEED * dt, false);
+    me.rot = angleLerp(me.rot, Math.atan2(mx, my), 1 - Math.exp(-dt * 16));
+  }
+
   // envoi de la position (20 fois / s max)
   const now = performance.now();
-  if (now - state.lastSent.t > 50 && (me.x !== state.lastSent.x || me.y !== state.lastSent.y)) {
-    socket.volatile.emit('move', { x: me.x, y: me.y, dir: me.dir });
-    state.lastSent = { x: me.x, y: me.y, t: now };
+  const ls = state.lastSent;
+  if (now - ls.t > 50 && (me.x !== ls.x || me.y !== ls.y || me.h !== ls.h || me.rot !== ls.rot)) {
+    socket.volatile.emit('move', { x: me.x, y: me.y, h: me.h, rot: me.rot });
+    state.lastSent = { x: me.x, y: me.y, h: me.h, rot: me.rot, t: now };
   }
+
   // interpolation des autres joueurs
+  const k = 1 - Math.exp(-dt * 14);
   for (const p of state.players.values()) {
-    const k = 1 - Math.exp(-dt * 12);
     p.x += (p.tx - p.x) * k;
     p.y += (p.ty - p.y) * k;
-    p.moving = now - (p.lastMove || 0) < 150;
+    p.h = (p.h || 0) + ((p.th || 0) - (p.h || 0)) * k;
+    p.rot = angleLerp(p.rot || 0, p.trot || 0, k);
+    p.moving = now - (p.lastMove || 0) < 150 && p.h < 0.05;
   }
+
   // porte à proximité ?
-  const near = buildingAtDoor(me.x, me.y) || null;
+  const near = (!airborne && buildingAtDoor(me.x, me.y)) || null;
   if (near !== state.near) {
     state.near = near;
     const prompt = $('#door-prompt');
@@ -326,13 +432,12 @@ function frame(t) {
     const counts = {};
     const visible = [];
     for (const p of [state.me, ...state.players.values()]) {
-      if (p.location === 'city') visible.push({ ...p, isMe: p === state.me });
+      if (p.location === 'city') visible.push(p);
       else counts[p.location] = (counts[p.location] || 0) + 1;
     }
-    drawCity(ctx, view(), visible, state.near?.id, counts, t);
+    city.render(dt, t, { players: visible, me: state.me, nearId: state.near?.id, counts });
   } else if (state.me) {
-    // on continue d'interpoler les autres pendant qu'on est dans un bâtiment
-    for (const p of state.players.values()) { p.x = p.tx; p.y = p.ty; }
+    for (const p of state.players.values()) { p.x = p.tx; p.y = p.ty; p.h = p.th || 0; }
   }
   requestAnimationFrame(frame);
 }

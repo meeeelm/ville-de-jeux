@@ -7,11 +7,14 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 app.use(express.static(path.join(__dirname, 'public')));
+app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules/three/build')));
 
 const PORT = process.env.PORT || 3000;
 const WORLD = { w: 1200, h: 800 };
 const SPAWN = { x: 600, y: 400 };
 const MAX_PLAYERS = 16;
+const SLAP_RANGE = 60;      // portée de la gifle (unités de la carte)
+const SLAP_COOLDOWN = 450;  // ms entre deux gifles
 const COLORS = ['#e63946', '#2a9d8f', '#f4a261', '#457b9d', '#9b5de5', '#f15bb5', '#00bbf9',
   '#8ac926', '#ff7f11', '#06d6a0', '#ef476f', '#118ab2', '#ffd166', '#6a4c93', '#43aa8b', '#577590'];
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -19,7 +22,7 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const rooms = new Map();
 
 const clean = (s, max) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
-const pub = (p) => ({ id: p.id, name: p.name, color: p.color, x: p.x, y: p.y, dir: p.dir, location: p.location });
+const pub = (p) => ({ id: p.id, name: p.name, color: p.color, x: p.x, y: p.y, h: p.h, rot: p.rot, slaps: p.slaps, location: p.location });
 
 function makeCode() {
   let code;
@@ -246,7 +249,10 @@ io.on('connection', (socket) => {
       color,
       x: SPAWN.x + Math.random() * 120 - 60,
       y: SPAWN.y + Math.random() * 30 - 15,
-      dir: 1,
+      h: 0,
+      rot: Math.PI,
+      slaps: 0,
+      lastSlap: 0,
       location: 'city',
     };
     room = r;
@@ -279,8 +285,43 @@ io.on('connection', (socket) => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     me.x = Math.max(0, Math.min(WORLD.w, x));
     me.y = Math.max(0, Math.min(WORLD.h, y));
-    me.dir = Number(d.dir) < 0 ? -1 : 1;
-    socket.volatile.to(room.code).emit('player:moved', { id: me.id, x: me.x, y: me.y, dir: me.dir });
+    const h = Number(d.h);
+    const rot = Number(d.rot);
+    me.h = Number.isFinite(h) ? Math.max(0, Math.min(40, h)) : 0;
+    if (Number.isFinite(rot)) me.rot = rot;
+    socket.volatile.to(room.code).emit('player:moved', { id: me.id, x: me.x, y: me.y, h: me.h, rot: me.rot });
+  });
+
+  // Gifle : le serveur choisit la cible la plus proche devant le joueur
+  socket.on('slap', () => {
+    if (!me || me.location !== 'city') return;
+    const now = Date.now();
+    if (now - me.lastSlap < SLAP_COOLDOWN) return;
+    me.lastSlap = now;
+    const fx = Math.sin(me.rot);
+    const fy = Math.cos(me.rot);
+    let target = null;
+    let best = SLAP_RANGE;
+    for (const p of room.players.values()) {
+      if (p === me || p.location !== 'city') continue;
+      const dx = p.x - me.x;
+      const dy = p.y - me.y;
+      const d = Math.hypot(dx, dy);
+      if (d > best) continue;
+      if (d > 1 && (dx * fx + dy * fy) / d < 0.25) continue; // doit être devant
+      target = p;
+      best = d;
+    }
+    const payload = { from: me.id };
+    if (target) {
+      let dx = target.x - me.x;
+      let dy = target.y - me.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 1) { dx = fx; dy = fy; } else { dx /= d; dy /= d; }
+      me.slaps++;
+      Object.assign(payload, { to: target.id, dx, dy, slaps: me.slaps });
+    }
+    io.to(room.code).emit('slap', payload);
   });
 
   socket.on('chat', (text) => {
