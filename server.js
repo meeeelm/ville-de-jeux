@@ -28,6 +28,7 @@ const COLORS = ['#e63946', '#2a9d8f', '#f4a261', '#457b9d', '#9b5de5', '#f15bb5'
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const rooms = new Map();
+const groups = new Map(); // nom du groupe (minuscules) → code de session
 
 const clean = (s, max) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
 const pub = (p) => ({ id: p.id, name: p.name, color: p.color, x: p.x, y: p.y, h: p.h, rot: p.rot, slaps: p.slaps, location: p.location });
@@ -100,7 +101,7 @@ io.on('connection', (socket) => {
     r.players.set(me.id, me);
     socket.join(r.code);
     socket.to(r.code).emit('player:joined', pub(me));
-    cb({ ok: true, code: r.code, you: pub(me), players: [...r.players.values()].map(pub), chat: r.chat });
+    cb({ ok: true, code: r.code, group: r.group || null, you: pub(me), players: [...r.players.values()].map(pub), chat: r.chat });
     pushChat(r, { sys: true, text: `${me.name} est arrivé·e en ville` });
   }
 
@@ -116,6 +117,23 @@ io.on('connection', (socket) => {
     const r = rooms.get(clean(d?.code, 8).toUpperCase());
     if (!r) return cb({ ok: false, error: 'Session introuvable. Vérifie le code.' });
     if (r.players.size >= MAX_PLAYERS) return cb({ ok: false, error: 'Cette session est pleine.' });
+    joinRoom(r, d?.name, cb);
+  });
+
+  // Groupe : un nom fixe qui mène toujours à la même session (créée si besoin), sans code à taper
+  socket.on('room:group', (d, cb) => {
+    if (room || typeof cb !== 'function') return;
+    const group = clean(d?.group, 24);
+    const key = group.toLowerCase();
+    if (!key) return cb({ ok: false, error: 'Donne un nom au groupe.' });
+    let r = rooms.get(groups.get(key));
+    if (!r) {
+      r = newRoom(makeCode());
+      r.group = group;
+      rooms.set(r.code, r);
+      groups.set(key, r.code);
+    }
+    if (r.players.size >= MAX_PLAYERS) return cb({ ok: false, error: 'Ce groupe est plein.' });
     joinRoom(r, d?.name, cb);
   });
 
@@ -212,6 +230,7 @@ io.on('connection', (socket) => {
         if (r.players.size > 0) return;
         for (const g of Object.values(r.games)) clearTimeout(g.timer);
         rooms.delete(r.code);
+        if (r.group && groups.get(r.group.toLowerCase()) === r.code) groups.delete(r.group.toLowerCase());
       }, 120_000);
     }
   });

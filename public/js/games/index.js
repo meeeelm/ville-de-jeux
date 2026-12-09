@@ -13,6 +13,7 @@ import memory from './memory.js';
 import whack from './whack.js';
 import simon from './simon.js';
 import runner from './runner.js';
+import askus from './askus.js';
 
 // Bâtiment → jeu. Pour ajouter un jeu : créer le fichier ici, l'ajouter à cette liste,
 // ajouter le bâtiment dans city.js et sa logique serveur dans games.js.
@@ -32,4 +33,5 @@ export const GAMES = {
   tastycrousty: whack,
   ilgusto: simon,
   snackmounir: runner,
+  askus,
 };

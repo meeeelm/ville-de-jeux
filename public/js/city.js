@@ -88,6 +88,11 @@ export const BUILDINGS = [
   { id: 'snackmounir', name: 'Snack Mounir', icon: '🌯', game: 'Livraison express', x: 1500, y: 1240, w: 220, h: 180, door: 'left',
     style: { wall: '#ffd166', roof: '#06d6a0', height: 130, awning: ['#06d6a0', '#ffd166'] },
     tip: 'Saute par-dessus les obstacles avec ton scooter de livraison !' },
+
+  // ---- Sud-est ----
+  { id: 'askus', name: 'Askus', icon: '🗳️', game: 'Qui est le plus… ?', x: 1850, y: 1040, w: 260, h: 200, door: 'top',
+    style: { wall: '#7b2cbf', roof: '#ffd166', height: 150, awning: ['#ffd166', '#7b2cbf'] },
+    tip: 'Une question, tout le monde vote pour un joueur. Le plus élu monte sur le podium !' },
 ];
 
 export const TREES = [
@@ -100,7 +105,7 @@ export const TREES = [
   // autour du rond-point
   [960, 1130], [1400, 1130], [1015, 1525], [1345, 1525],
   // sud-est
-  [1820, 1000], [1980, 1110], [2140, 1000], [2300, 1130], [1860, 1480], [2020, 1380], [2200, 1540], [2350, 1700], [1900, 1700], [2100, 1740], [1780, 1250], [2280, 1350],
+  [1780, 1000], [2180, 1000], [2300, 1130], [1860, 1480], [2020, 1380], [2200, 1540], [2350, 1700], [1900, 1700], [2100, 1740], [1780, 1250], [2280, 1350],
 ];
 export const FOUNTAIN = { x: 215, y: 655, r: 44 };
 

@@ -86,6 +86,31 @@ function slapSound(volume = 1) {
 
 const params = new URLSearchParams(location.search);
 if (params.get('room')) $('#code').value = params.get('room').toUpperCase();
+if (params.get('groupe')) $('#group').value = params.get('groupe');
+
+// Groupes enregistrés sur cet appareil : un clic pour rejoindre
+const savedGroups = () => JSON.parse(localStorage.getItem('vdj-groups') || '[]');
+function renderGroups() {
+  $('#groups').innerHTML = savedGroups().map((g) =>
+    `<span class="group-chip"><button class="btn small" data-g="${esc(g)}">👥 ${esc(g)}</button><button class="btn small" data-del="${esc(g)}" aria-label="Oublier">✕</button></span>`).join('');
+}
+renderGroups();
+function joinGroup(group) {
+  const name = getName();
+  if (!name) return;
+  if (!group) { $('#lobby-error').textContent = 'Donne un nom au groupe'; return; }
+  socket.emit('room:group', { name, group }, onJoined);
+}
+$('#groups').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (b?.dataset.g) joinGroup(b.dataset.g);
+  if (b?.dataset.del) {
+    localStorage.setItem('vdj-groups', JSON.stringify(savedGroups().filter((g) => g !== b.dataset.del)));
+    renderGroups();
+  }
+};
+$('#btn-group').onclick = () => joinGroup($('#group').value.trim());
+$('#group').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#btn-group').click(); });
 $('#name').value = localStorage.getItem('vdj-name') || '';
 if (!isTouch()) ($('#name').value ? $('#code').value ? $('#btn-join') : $('#btn-create') : $('#name')).focus();
 
@@ -106,10 +131,12 @@ function onJoined(res) {
     return;
   }
   state.code = res.code;
+  state.group = res.group;
+  if (res.group) localStorage.setItem('vdj-groups', JSON.stringify([res.group, ...savedGroups().filter((g) => g.toLowerCase() !== res.group.toLowerCase())].slice(0, 6)));
   state.me = { ...res.you, vx: 0, vy: 0, vz: 0, moving: false };
   for (const p of res.players) if (p.id !== res.you.id) addPlayer(p);
-  $('#room-code').textContent = res.code;
-  history.replaceState(null, '', `?room=${res.code}`);
+  $('#room-code').textContent = res.group ? `👥 ${res.group}` : res.code;
+  history.replaceState(null, '', res.group ? `?groupe=${encodeURIComponent(res.group)}` : `?room=${res.code}`);
   $('#chat-log').innerHTML = '';
   res.chat.forEach(addChat);
   renderPlayers();
@@ -133,7 +160,7 @@ $('#name').addEventListener('keydown', (e) => {
 });
 
 $('#btn-invite').onclick = async () => {
-  const link = `${location.origin}${location.pathname}?room=${state.code}`;
+  const link = `${location.origin}${location.pathname}` + (state.group ? `?groupe=${encodeURIComponent(state.group)}` : `?room=${state.code}`);
   try {
     await navigator.clipboard.writeText(link);
     toast('Lien copié ! Envoie-le à tes amis 🎉');

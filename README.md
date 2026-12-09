@@ -14,6 +14,7 @@ Puis ouvre http://localhost:3000 (ouvre un 2ᵉ onglet pour simuler un ami).
 ## Comment jouer
 - **Créer une session** → tu obtiens un code (ex. `KSYN2`) et un bouton **Copier le lien d'invitation**.
 - Tes amis ouvrent le lien (ou tapent le code) pour te rejoindre.
+- **Groupe** : tape un nom de groupe (ex. `Les Potes`) → tout le monde qui tape le même nom arrive dans la même session, sans code. Le groupe reste enregistré sur l'appareil : un clic pour revenir.
 - Déplacement : **flèches** ou **ZQSD / WASD** (relatif à la caméra).
 - Caméra : **clic-glisser** pour tourner, **molette** pour zoomer.
 - **Espace** ou **F** : mettre une **gifle** 👋 au joueur devant toi → il s'envole loin en faisant des roulades !

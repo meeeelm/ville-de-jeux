@@ -331,3 +331,9 @@ body.touch:not(.map-open) #minimap { display: none; }
 .game-canvas.g3d { display: block; height: auto; cursor: pointer; }
 .reflex-text { font-size: 1.6rem; font-weight: 800; text-align: center; }
 .reflex-text small { display: block; font-size: .95rem; font-weight: 400; opacity: .8; margin-top: 4px; }
+.ak-cats { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 8px 0; }
+.groups { display: flex; flex-wrap: wrap; gap: 6px; }
+.groups:empty { display: none; }
+.group-chip { display: inline-flex; }
+.group-chip .btn + .btn { padding-inline: 8px; opacity: .7; }
+#group { flex: 1; min-width: 0; }

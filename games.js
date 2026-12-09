@@ -234,12 +234,12 @@ function rounds({ total, roundTime, revealTime, makeRounds, validate, score, pub
     },
     action(g, p, d, ctx) {
       if (d.type === 'start' && (g.phase === 'idle' || g.phase === 'end')) {
-        g.list = makeRounds(total);
+        g.list = makeRounds(total, d);
         g.index = 0;
         g.scores = {};
         this.next(g, ctx);
       } else if (d.type === 'answer' && g.phase === 'play' && !g.answers[p.id]) {
-        const v = validate(d.value, g.list[g.index]);
+        const v = validate(d.value, g.list[g.index], ctx, p);
         if (v === null) return;
         g.answers[p.id] = { v, left: g.deadline - Date.now() };
         if (ctx.present().every((q) => g.answers[q.id])) this.reveal(g, ctx);
@@ -453,6 +453,49 @@ const pendu = {
 };
 
 /* ------------------------------------------------------------------ */
+/*  Askus : « Qui est le plus… ? » (vote entre joueurs)                 */
+/* ------------------------------------------------------------------ */
+const ASKUS = {
+  general: ['Qui est le plus gentil ?', 'Qui survivrait le plus longtemps sur une île déserte ?', 'Qui est le plus drôle ?',
+    'Qui est toujours en retard ?', 'Qui deviendra le plus riche ?', 'Qui mange le plus ?', 'Qui est le plus intelligent ?',
+    'Qui dort le plus ?', 'Qui est le plus sportif ?', 'Qui serait le meilleur prof ?', 'Qui est le plus généreux ?',
+    'Qui garde le mieux un secret ?', 'Qui est le plus bavard ?', 'Qui cuisine le mieux ?', 'Qui serait le meilleur président ?',
+    'Qui a le meilleur style ?', 'Qui est le plus calme ?', 'Qui rigole le plus fort ?'],
+  drole: ['Qui se perdrait dans son propre quartier ?', 'Qui parle tout seul ?', 'Qui rate toujours ses photos ?',
+    'Qui pleurerait devant un dessin animé ?', 'Qui a peur des araignées ?', 'Qui envoie les pires blagues ?',
+    'Qui se ferait virer le premier jour de travail ?', 'Qui oublie toujours son téléphone ?', 'Qui danse le plus mal ?',
+    'Qui finirait dans une vidéo virale ?', 'Qui mange au McDo tous les jours ?', 'Qui chante faux sous la douche ?',
+    'Qui tomberait dans une piscine tout habillé ?', 'Qui se ferait arnaquer en premier ?', 'Qui serait le pire chauffeur ?'],
+  epice: ['Qui ment le plus ?', 'Qui est le plus jaloux ?', 'Qui a le plus de crushs ?', 'Qui stalke ses ex sur Insta ?',
+    'Qui est le plus hypocrite ?', 'Qui balancerait un secret pour 100 € ?', 'Qui se croit le plus beau ?',
+    'Qui laisse les gens en vu ?', 'Qui est le plus radin ?', 'Qui trahirait le groupe en premier ?',
+    'Qui a déjà copié en contrôle ?', 'Qui parle dans le dos des autres ?', 'Qui est le plus de mauvaise foi ?',
+    'Qui ferait une story pour rendre quelqu’un jaloux ?', 'Qui a le plus de dossiers ?', 'Qui serait le pire coloc ?'],
+  futur: ['Qui sera célèbre ?', 'Qui se mariera en premier ?', 'Qui aura le plus d’enfants ?', 'Qui habitera à l’étranger ?',
+    'Qui deviendra millionnaire ?', 'Qui ouvrira son propre restaurant ?', 'Qui sera encore chez ses parents à 30 ans ?',
+    'Qui finira en prison (pour rire) ?', 'Qui sera influenceur ?', 'Qui fera le tour du monde ?', 'Qui deviendra patron ?',
+    'Qui gagnera au loto et perdra tout ?'],
+};
+ASKUS.mix = Object.values(ASKUS).flat();
+
+const askus = rounds({
+  total: 10,
+  roundTime: 20000,
+  revealTime: 6000,
+  makeRounds: (n, d) => shuffle(ASKUS[d?.category] || ASKUS.general).slice(0, n).map((q) => ({ q, cat: ASKUS[d?.category] ? d.category : 'general' })),
+  // On vote pour un autre joueur présent dans le bâtiment
+  validate: (v, r, ctx, p) => (v !== p.id && ctx.present().some((q) => q.id === v) ? v : null),
+  score(r, answers) {
+    const gains = {};
+    for (const a of Object.values(answers)) gains[a.v] = (gains[a.v] || 0) + 1;
+    r.tally = Object.entries(gains).map(([id, n]) => ({ id, n })).sort((a, b) => b.n - a.n);
+    return gains;
+  },
+  publicRound: (r) => ({ q: r.q, cat: r.cat }),
+  revealRound: (r) => ({ tally: r.tally }),
+});
+
+/* ------------------------------------------------------------------ */
 //  Bâtiment → jeu
 /* ------------------------------------------------------------------ */
 module.exports = {
@@ -471,4 +514,5 @@ module.exports = {
   ardoise: pendu,
   ilgusto: leaderboard({ max: 200 }),
   snackmounir: leaderboard({ max: 1000000 }),
+  askus,
 };
