@@ -274,7 +274,7 @@ const QUESTIONS = [
   ['Quel est l’animal terrestre le plus rapide ?', ['Le guépard', 'Le lion', 'Le cheval', "L'antilope"]],
   ['Quelle est la capitale du Maroc ?', ['Rabat', 'Casablanca', 'Marrakech', 'Fès']],
   ["Quel gaz les plantes absorbent-elles pour vivre ?", ['Le dioxyde de carbone', "L'oxygène", "L'azote", "L'hélium"]],
-  ['Qui a peint la Joconde ?', ['Léonard de Vinci', 'Picasso', 'Van Gogh', 'Monet']],
+  ["Combien de piliers compte l'islam ?", ['5', '4', '6', '7']],
   ['Quel est le plus long fleuve de France ?', ['La Loire', 'La Seine', 'Le Rhône', 'La Garonne']],
   ['Combien de côtés a un hexagone ?', ['6', '5', '7', '8']],
   ["Quelle est la formule chimique de l'eau ?", ['H2O', 'CO2', 'O2', 'NaCl']],
@@ -295,7 +295,7 @@ const QUESTIONS = [
   ['De quelle couleur est une émeraude ?', ['Verte', 'Rouge', 'Bleue', 'Jaune']],
   ['Combien de secondes dans une minute ?', ['60', '30', '100', '90']],
   ['Quel est le plus grand pays du monde par la superficie ?', ['La Russie', 'Le Canada', 'La Chine', 'Les États-Unis']],
-  ['Combien de cordes a une guitare classique ?', ['6', '4', '5', '7']],
+  ['Quel est le mois du jeûne ?', ['Ramadan', 'Chaabane', 'Rajab', 'Muharram']],
   ["Dans quelle ville se trouve la tour Eiffel ?", ['Paris', 'Lyon', 'Marseille', 'Bruxelles']],
   ['Quel est le plus petit nombre premier ?', ['2', '1', '3', '0']],
 ];
@@ -417,7 +417,7 @@ const cartrace = {
 const WORDS = ['PIZZA', 'BURGER', 'TACOS', 'CAFTAN', 'ECOLE', 'CHOCOLAT', 'BOULANGERIE', 'ORDINATEUR', 'TELEPHONE', 'FOOTBALL',
   'VACANCES', 'PAPILLON', 'GIRAFE', 'ELEPHANT', 'CROISSANT', 'SANDWICH', 'FROMAGE', 'TOMATE', 'CASQUETTE', 'BICYCLETTE',
   'MONTAGNE', 'PARAPLUIE', 'CHAMPION', 'TENDERS', 'MERGUEZ', 'COUSCOUS', 'TAJINE', 'CITRON', 'ARDOISE', 'TROTTINETTE',
-  'AVENTURE', 'DINOSAURE', 'GUITARE', 'PLANETE', 'TOBOGGAN', 'BALEINE', 'CAMION', 'SMARTPHONE', 'BASKETS', 'ANANAS'];
+  'AVENTURE', 'DINOSAURE', 'LANTERNE', 'PLANETE', 'TOBOGGAN', 'BALEINE', 'CAMION', 'SMARTPHONE', 'BASKETS', 'ANANAS'];
 const MAX_ERRORS = 7;
 const pendu = {
   init() { const g = { contrib: {} }; this.newWord(g); return g; },
@@ -463,18 +463,18 @@ const ASKUS = {
     'Qui a le meilleur style ?', 'Qui est le plus calme ?', 'Qui rigole le plus fort ?'],
   drole: ['Qui se perdrait dans son propre quartier ?', 'Qui parle tout seul ?', 'Qui rate toujours ses photos ?',
     'Qui pleurerait devant un dessin animé ?', 'Qui a peur des araignées ?', 'Qui envoie les pires blagues ?',
-    'Qui se ferait virer le premier jour de travail ?', 'Qui oublie toujours son téléphone ?', 'Qui danse le plus mal ?',
-    'Qui finirait dans une vidéo virale ?', 'Qui mange au McDo tous les jours ?', 'Qui chante faux sous la douche ?',
-    'Qui tomberait dans une piscine tout habillé ?', 'Qui se ferait arnaquer en premier ?', 'Qui serait le pire chauffeur ?'],
-  epice: ['Qui ment le plus ?', 'Qui est le plus jaloux ?', 'Qui a le plus de crushs ?', 'Qui stalke ses ex sur Insta ?',
-    'Qui est le plus hypocrite ?', 'Qui balancerait un secret pour 100 € ?', 'Qui se croit le plus beau ?',
-    'Qui laisse les gens en vu ?', 'Qui est le plus radin ?', 'Qui trahirait le groupe en premier ?',
-    'Qui a déjà copié en contrôle ?', 'Qui parle dans le dos des autres ?', 'Qui est le plus de mauvaise foi ?',
-    'Qui ferait une story pour rendre quelqu’un jaloux ?', 'Qui a le plus de dossiers ?', 'Qui serait le pire coloc ?'],
+    'Qui oublie toujours son téléphone ?', 'Qui finirait dans une vidéo virale ?', 'Qui mange au McDo tous les jours ?',
+    'Qui tomberait dans une piscine tout habillé ?', 'Qui serait le pire chauffeur ?', 'Qui s\'endort devant un film ?',
+    'Qui met trois heures à se préparer ?', 'Qui perd toujours ses clés ?', 'Qui rigole à ses propres blagues ?'],
+  qualites: ['Qui est le plus patient ?', 'Qui aide le plus les autres ?', 'Qui est le plus respectueux envers ses parents ?',
+    'Qui donne les meilleurs conseils ?', 'Qui est le plus courageux ?', 'Qui est le plus honnête ?', 'Qui partage le plus ?',
+    'Qui pardonne le plus facilement ?', 'Qui est le plus organisé ?', 'Qui est l’ami le plus fidèle ?',
+    'Qui remonte le moral de tout le monde ?', 'Qui se lève le plus tôt pour la prière du Fajr ?', 'Qui lit le plus ?',
+    'Qui est le plus motivé ?', 'Qui tient toujours ses promesses ?', 'Qui est le plus serviable avec les voisins ?'],
   futur: ['Qui sera célèbre ?', 'Qui se mariera en premier ?', 'Qui aura le plus d’enfants ?', 'Qui habitera à l’étranger ?',
     'Qui deviendra millionnaire ?', 'Qui ouvrira son propre restaurant ?', 'Qui sera encore chez ses parents à 30 ans ?',
-    'Qui finira en prison (pour rire) ?', 'Qui sera influenceur ?', 'Qui fera le tour du monde ?', 'Qui deviendra patron ?',
-    'Qui gagnera au loto et perdra tout ?'],
+    'Qui fera le Hajj en premier ?', 'Qui sera influenceur ?', 'Qui fera le tour du monde ?', 'Qui deviendra patron ?',
+    'Qui apprendra le plus de sourates par cœur ?', 'Qui deviendra médecin ?', 'Qui créera la meilleure entreprise ?'],
 };
 ASKUS.mix = Object.values(ASKUS).flat();
 

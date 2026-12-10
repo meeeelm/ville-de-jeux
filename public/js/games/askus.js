@@ -2,7 +2,7 @@
 import { esc, chip, countdown } from '../util.js';
 import { stage, box, cyl, ball, sprite, label, sol, textTexture, THREE } from './kit3d.js';
 
-const CATS = [['general', '🙂 Général'], ['drole', '😂 Drôle'], ['epice', '🌶️ Épicé'], ['futur', '🔮 Dans 10 ans'], ['mix', '🎲 Mélange']];
+const CATS = [['general', '🙂 Général'], ['drole', '😂 Drôle'], ['qualites', '⭐ Qualités'], ['futur', '🚀 Dans 10 ans'], ['mix', '🔀 Mélange']];
 const CAT_NAME = Object.fromEntries(CATS);
 
 export default {
